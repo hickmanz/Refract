@@ -1,6 +1,7 @@
 """End-to-end: upload the sample light bar, suggest a setup, simulate, read results, compare revisions, export."""
 
 import io
+import math
 import time
 import zipfile
 
@@ -107,6 +108,17 @@ def test_run_results_and_energy(client, project):
     assert len(det["luminance"]) == det["nv"] and len(det["luminance"][0]) == det["nu"]
     # symmetric 5 LED bar: the centre LED contributes more than the end LEDs? just require all contribute
     assert all(l["exitLm"] > 0 for l in det["leds"])
+    # the exit light by polar and azimuth angle: its flux matches the histogram by polar angle, and the frame and mean beam come with it
+    ang = det["angular"]
+    pol = ang["polar"]
+    assert pol and pol["nAzimuth"] > 1 and len(pol["fluxLm"]) == pol["nPolar"]
+    nth = len(ang["angles"])
+    hist_lm = sum(
+        cd * 2 * math.pi * (math.cos(math.radians(90 * i / nth)) - math.cos(math.radians(90 * (i + 1) / nth))) for i, cd in enumerate(ang["intensityCd"])
+    )
+    assert sum(map(sum, pol["fluxLm"])) == pytest.approx(hist_lm, rel=0.02)
+    assert abs(sum(ang["frame"]["n"][i] ** 2 for i in range(3)) - 1.0) < 1e-3
+    assert 0 <= ang["meanBeam"]["polarDeg"] < 90
 
     # one LED only state
     one = client.get(f"/api/runs/{runid}/results", params={"state": "only_led1"}).json()

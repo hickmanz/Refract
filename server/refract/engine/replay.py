@@ -72,6 +72,7 @@ def replay_arrays(
     ex_buf = np.zeros((nchunks, scene.total_pix, 3))
     cone_buf = np.zeros((nchunks, scene.total_pix, 3))
     dir_buf = np.zeros((nchunks, ndet, 4, 3))
+    dirq_buf = np.zeros((nchunks, ndet, kernels.NQT, kernels.NQAZ))
     det_pow = np.zeros((nchunks, ndet))
     rcv_pow = np.zeros((nchunks, ndet))
     ex2_buf = np.zeros((nchunks, scene.total_pix))
@@ -108,6 +109,7 @@ def replay_arrays(
             rtag, lastg, lastf, outc, dep_pix, dep_w,
             scene.tri_group, scene.tri_gface, scene.tri_tface,
             face_t, face_from, face_to,
+            dirq_buf,
         )
         keep = alive.astype(bool)
         if not keep.all():

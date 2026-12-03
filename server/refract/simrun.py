@@ -83,6 +83,7 @@ def run_simulation(rid: str, runid: str, progress: Callable[[str, float], None])
         "ring": np.zeros((nch, scene.total_pix, kernels.NRING), dtype=np.float64),  # luminous weight in the angle rings around the viewing cone
         "ring2": np.zeros((nch, scene.total_pix, kernels.NRING), dtype=np.float64),  # ... and the squares of its deposits (noise)
         "dirh": np.zeros((nch, ndet, nth, 3)),
+        "dirq": np.zeros((nch, ndet, kernels.NQT, kernels.NQAZ)),  # exit luminous weight by polar and azimuth angle (any plane through the beam)
         "det_pow": np.zeros((nch, ndet)),
         "rcv_pow": np.zeros((nch, ndet)),  # radiometric weight that arrived on receiver detectors (the rays carry on: not in the budget)
         "abs_vol": np.zeros((nch, nbody)),
@@ -184,6 +185,8 @@ def run_simulation(rid: str, runid: str, progress: Callable[[str, float], None])
                 arr["ring"][i] += tl.ring
                 arr["ring2"][i] += tl.ring2
             arr["dirh"][i] += tl.dirh
+            if tl.dirq is not None:
+                arr["dirq"][i] += tl.dirq
             arr["det_pow"][i] += tl.det_pow
             if tl.rcv_pow is not None:
                 arr["rcv_pow"][i] += tl.rcv_pow

@@ -24,7 +24,7 @@
     <template v-else-if="data">
       <section class="res-card">
         <div class="hm-title"><span>Metrics</span><span class="muted small">small figures: change against the baseline</span></div>
-        <table class="data-table mc-table">
+        <PopOut block><table class="data-table mc-table">
           <thead>
             <tr>
               <th>Run</th>
@@ -51,7 +51,7 @@
               </template>
             </tr>
           </tbody>
-        </table>
+        </table></PopOut>
       </section>
 
       <div class="res-grid">
@@ -67,13 +67,17 @@
           <LineChart title="Intensity by angle (relative to own peak)" :series="angleSeries" x-label="degrees" y-label="relative intensity" />
         </section>
       </div>
+
+      <AngularPanel :items="angularItems" title="Light by direction" />
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
+import PopOut from "./PopOut.vue";
 import { computed, ref, watch } from "vue";
 import { AlertTriangle } from "lucide-vue-next";
+import AngularPanel from "./AngularPanel.vue";
 import { api, type Analysis, type ProjectCompare, type ProjectCompareRun } from "../api";
 import { useWorkspace } from "../composables/useWorkspace";
 import { fmtNum, fmtPct } from "../utils/colormap";
@@ -182,6 +186,9 @@ const profileSeries = computed(() =>
     const len = axis.value === "mm" ? (r.uExtentMm ?? 0) : 100;
     return { label: lab(r), color: colorOf(r.runId), x: p.map((_, i) => (i / Math.max(p.length - 1, 1)) * len), y: p };
   }),
+);
+const angularItems = computed(() =>
+  ok.value.flatMap((r) => (r.angular ? [{ key: r.runId, label: lab(r), color: colorOf(r.runId), angular: r.angular }] : [])),
 );
 const angleSeries = computed(() => ok.value.map((r) => ({ label: lab(r), color: colorOf(r.runId), x: r.angular?.angles ?? [], y: (r.angular?.relative ?? []) as (number | null)[] })));
 </script>

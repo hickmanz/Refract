@@ -8,7 +8,7 @@
     <div v-else-if="loading && !overview" class="muted small"><div class="spinner small" /> Reading the analysis…</div>
 
     <template v-if="overview">
-      <table class="data-table compact ana-table">
+      <PopOut block><table class="data-table compact ana-table">
         <thead>
           <tr>
             <th>Surface</th>
@@ -36,7 +36,7 @@
             <td :class="{ bad: g.absorbedOfIncident > 0.15 }" :title="`${fmtPct(g.absorbedOfIncident, 1)} of what hits it`">{{ fmtPct(g.absorbed, 1) }}</td>
           </tr>
         </tbody>
-      </table>
+      </table></PopOut>
       <p v-if="hidden > 0" class="muted small">{{ hidden }} more surfaces with little light are not listed.</p>
 
       <div v-if="selected === DIRECT" class="ana-detail">
@@ -64,6 +64,7 @@
 </template>
 
 <script setup lang="ts">
+import PopOut from "../PopOut.vue";
 import { computed, ref, watch } from "vue";
 import { AlertTriangle, Box } from "lucide-vue-next";
 import { api, type AnalysisGroupInfo, type AnalysisOverview } from "../../api";

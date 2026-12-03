@@ -40,6 +40,8 @@ M_ESC, M_LEAK, M_ROUL, M_MAXB, M_ANOM, M_BACK = (wp.constant(v) for v in (ESC, L
 M_SD = wp.constant(SD)
 NRING = K.NRING
 M_NRING = wp.constant(NRING)
+M_NQT = wp.constant(K.NQT)
+M_NQAZ = wp.constant(K.NQAZ)
 M_NL = wp.constant(NLAM)
 # analysis: outcomes of a ray, slots of the from/to tables, events of a recorded path
 O_ESC, O_LEAK, O_ABS, O_ROUL, O_MAXB, O_ANOM = (wp.constant(v) for v in (K.OUT_ESC, K.OUT_LEAK, K.OUT_ABS, K.OUT_ROUL, K.OUT_MAXB, K.OUT_ANOM))
@@ -105,6 +107,7 @@ class TallyData:
     ring: wp.array2d(dtype=wp.float64)
     ring2: wp.array2d(dtype=wp.float64)
     dirh: wp.array3d(dtype=wp.float64)
+    dirq: wp.array3d(dtype=wp.float64)  # (ndet, NQT, NQAZ) luminous weight by polar and azimuth angle
 
 
 @wp.struct
@@ -740,6 +743,23 @@ def _make_kernel(ANA: bool, REC: bool):
                         wp.atomic_add(ty.dirh, di, thb, 0, wp.float64(tw * cx0))
                         wp.atomic_add(ty.dirh, di, thb, 1, wp.float64(tw * cy0))
                         wp.atomic_add(ty.dirh, di, thb, 2, wp.float64(tw * cz0))
+                        nn = sc.det_n[di]
+                        if sc.det_mode[di] == 1:
+                            nn = -gn
+                        # azimuth of the ray around that normal, from the detector's U axis (its part across the normal)
+                        uax = sc.det_u[di] - wp.dot(sc.det_u[di], nn) * nn
+                        if wp.length(uax) < 1.0e-6:
+                            uax = sc.det_v[di] - wp.dot(sc.det_v[di], nn) * nn
+                        ul = wp.length(uax)
+                        if ul > 1.0e-9:
+                            uax = uax / ul
+                            wax = wp.cross(nn, uax)
+                            az = wp.atan2(wp.dot(tdir, wax), wp.dot(tdir, uax))
+                            if az < 0.0:
+                                az = az + 2.0 * wp.pi
+                            ab = wp.min(int(az / (2.0 * wp.pi) * float(M_NQAZ)), M_NQAZ - 1)
+                            qb = wp.min(int(wp.acos(wp.min(ct, 1.0)) / HALF_PI * float(M_NQT)), M_NQT - 1)
+                            wp.atomic_add(ty.dirq, di, qb, ab, wp.float64(tw * cy0))
                     else:
                         wp.atomic_add(ty.special, M_BACK, wp.float64(tw))
                     if ANA:
@@ -963,6 +983,7 @@ def _new_tally(scene: Scene, nth: int) -> TallyData:
     ty.ring = wp.zeros((total_pix, NRING), dtype=wp.float64)
     ty.ring2 = wp.zeros((total_pix, NRING), dtype=wp.float64)
     ty.dirh = wp.zeros((ndet, nth, 3), dtype=wp.float64)
+    ty.dirq = wp.zeros((ndet, K.NQT, K.NQAZ), dtype=wp.float64)
     return ty
 
 
@@ -1001,7 +1022,7 @@ def _no_paths() -> PathData:
     return pa
 
 
-_TALLY_FIELDS = ("abs_vol", "abs_surf", "special", "det_pow", "rcv_pow", "ex", "cone", "ex2", "cone2", "ring", "ring2", "dirh")
+_TALLY_FIELDS = ("abs_vol", "abs_surf", "special", "det_pow", "rcv_pow", "ex", "cone", "ex2", "cone2", "ring", "ring2", "dirh", "dirq")
 _TABLE_FIELDS = ("face_t", "face_from", "face_to", "grp_map", "touch_map", "tot_map")
 
 
@@ -1105,7 +1126,7 @@ def trace_channel(
         tally = Tally(
             n_rays=n_rays,
             ex=total["ex"], cone=total["cone"], ex2=total["ex2"], cone2=total["cone2"], ring=total["ring"], ring2=total["ring2"],
-            dirh=total["dirh"], det_pow=total["det_pow"], rcv_pow=total["rcv_pow"], abs_vol=total["abs_vol"], abs_surf=total["abs_surf"], special=total["special"],
+            dirh=total["dirh"], dirq=total["dirq"], det_pow=total["det_pow"], rcv_pow=total["rcv_pow"], abs_vol=total["abs_vol"], abs_surf=total["abs_surf"], special=total["special"],
             steps=1,
         )
         if analysis:

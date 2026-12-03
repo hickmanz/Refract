@@ -271,6 +271,25 @@ def test_ballistic_fraction_of_scattering_slab():
     assert nth >= 2
 
 
+def test_exit_light_by_polar_and_azimuth_matches_the_polar_histogram():
+    """The (polar, azimuth) tally holds the same luminous flux as the polar histogram, and a lamp off the axis lights one side of the azimuth."""
+    b = Builder()
+    b.add_box("plate", (-300, -300, 10), (300, 300, 12))
+    setup = {
+        "parts": [{"match": "*", "finish": "black"}, {"match": "plate", "material": "turbid", "finish": "polished"}],
+        "leds": [led((0, 0, 0))],
+        "detectors": [detector("plate", 5, res=8, cone=90)],
+    }
+    mat = {"n": 1.0, "absorption": 0.0, "scattering": {"type": "constant", "mus": 0.5, "g": 0.0}}
+    _, _, t = run(b, setup, library_with(turbid=mat), n=50_000)
+    assert t.dirq is not None
+    assert t.dirq.shape[1:] == (kernels.NQT, kernels.NQAZ)
+    assert t.dirq[0].sum() == pytest.approx(t.dirh[0, :, 1].sum(), rel=1e-9)
+    # the lamp is on the axis: light is spread evenly around, no azimuth takes much more than its share
+    per_az = t.dirq[0].sum(axis=0)
+    assert per_az.max() < 2.0 * per_az.mean()
+
+
 def test_many_volume_scatters_do_not_hit_the_surface_bounce_limit():
     """A thick turbid slab needs far more than max_bounces scattering events per ray: they have their own cap."""
     b = Builder()

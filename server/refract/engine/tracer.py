@@ -37,6 +37,8 @@ class Tally:
     # (ndet,) radiometric weight that arrived on each receiver detector. The ray carries on after that, so this is not part of the
     # energy budget (total_accounted) and a ray that hits the receiver again counts again.
     rcv_pow: np.ndarray | None = None
+    # (ndet, NQT, NQAZ) luminous weight Y of the exit light by polar angle from the normal and azimuth around it (from the detector's U axis)
+    dirq: np.ndarray | None = None
 
     def total_accounted(self) -> float:
         s = self.special
@@ -125,6 +127,7 @@ def trace_channel(
         ring=np.zeros((scene.total_pix, kernels.NRING)),
         ring2=np.zeros((scene.total_pix, kernels.NRING)),
         rcv_pow=np.zeros(ndet),
+        dirq=np.zeros((ndet, kernels.NQT, kernels.NQAZ)),
     )
     if nrec:
         tally.paths = np.zeros((nrec, max_path_points, 3))
@@ -194,6 +197,7 @@ def trace_channel(
         ex_buf = np.zeros((nchunks, scene.total_pix, 3))
         cone_buf = np.zeros((nchunks, scene.total_pix, 3))
         dir_buf = np.zeros((nchunks, ndet, nth, 3))
+        dirq_buf = np.zeros((nchunks, ndet, kernels.NQT, kernels.NQAZ))
         det_pow = np.zeros((nchunks, ndet))
         rcv_pow = np.zeros((nchunks, ndet))
         ex2_buf = np.zeros((nchunks, scene.total_pix))
@@ -235,6 +239,7 @@ def trace_channel(
                 rtag, lastg, lastf, outc, dep_pix, dep_w,
                 scene.tri_group, scene.tri_gface, scene.tri_tface,
                 face_t, face_from, face_to,
+                dirq_buf,
             )
             tally.steps += 1
             keep = alive.astype(bool)
@@ -255,6 +260,7 @@ def trace_channel(
         tally.ex2 += ex2_buf.sum(axis=0)
         tally.cone2 += cone2_buf.sum(axis=0)
         tally.dirh += dir_buf.sum(axis=0)
+        tally.dirq += dirq_buf.sum(axis=0)
         tally.det_pow += det_pow.sum(axis=0)
         tally.rcv_pow += rcv_pow.sum(axis=0)
         if analysis:

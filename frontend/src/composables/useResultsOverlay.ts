@@ -102,7 +102,10 @@ export function useResultsOverlay(viewer: Viewer) {
   }
 
   /** Quads textured with canvases (row 0 of the canvas = detector v-min). */
-  function setMaps(maps: { id?: string; corners: number[][]; normal: number[]; canvas: HTMLCanvasElement; mesh?: { positions: number[]; normals: number[]; uv: number[] } }[], maxOffset: number) {
+  function setMaps(
+    maps: { id?: string; corners: number[][]; normal: number[]; canvas: HTMLCanvasElement; mesh?: { positions: number[]; normals: number[]; uv: number[] }; opacity?: number }[],
+    maxOffset: number,
+  ) {
     attach();
     for (const m of maps) {
       const c = m.corners.map((p) => new THREE.Vector3(p[0], p[1], p[2]));
@@ -134,12 +137,16 @@ export function useResultsOverlay(viewer: Viewer) {
       // so a transparent map is drawn after them and paints over them even where they are in front of it. In the opaque pass the map
       // writes its depth first, and whatever lies behind it is hidden while whatever lies in front is blended on top. `alphaTest`
       // drops texels without data so that they neither show nor hide anything.
-      const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, transparent: false, alphaTest: 0.5, depthTest: true, depthWrite: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, toneMapped: false });
+      // a see-through map (the light on a plane in the air) must not hide the model behind it, and is not a surface to put markers on
+      const seeThrough = m.opacity !== undefined && m.opacity < 1;
+      const mat = seeThrough
+        ? new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, transparent: true, opacity: m.opacity, depthTest: true, depthWrite: false, toneMapped: false })
+        : new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, transparent: false, alphaTest: 0.5, depthTest: true, depthWrite: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, toneMapped: false });
       const mesh = new THREE.Mesh(geom, mat);
-      mesh.renderOrder = 12;
+      mesh.renderOrder = seeThrough ? 13 : 12;
       mesh.raycast = () => {};
       group.add(mesh);
-      mapMeshes.push({ mesh, id: m.id ?? "", edge });
+      if (!seeThrough) mapMeshes.push({ mesh, id: m.id ?? "", edge });
       disposables.push(geom, mat, tex);
     }
     clippable(true);
@@ -287,6 +294,74 @@ export function useResultsOverlay(viewer: Viewer) {
         }
         group.add(arrow);
       }
+    }
+  }
+
+  /**
+   * The angle views on the model: cuts through the beam as translucent fans (each with its colour), wire cones round the normal and an
+   * arrow along the mean direction of the light. All are measured from the middle of the exit (`origin`), with the exit's frame
+   * (`u`, `v`, `n`); `length` is how far they reach (model units); a cut at azimuth phi lies in the plane of n and cos(phi) u + sin(phi) v.
+   */
+  function setAngleGuides(g: { origin: number[]; u: number[]; v: number[]; n: number[]; length: number; planes: { azimuth: number; color: number }[]; cones: number[]; beam: number[] | null }) {
+    attach();
+    const O = new THREE.Vector3(g.origin[0], g.origin[1], g.origin[2]);
+    const U = new THREE.Vector3(g.u[0], g.u[1], g.u[2]).normalize();
+    const V = new THREE.Vector3(g.v[0], g.v[1], g.v[2]).normalize();
+    const N = new THREE.Vector3(g.n[0], g.n[1], g.n[2]).normalize();
+    const L = g.length;
+    const dirAt = (theta: number, phi: number) =>
+      N.clone().multiplyScalar(Math.cos(theta)).addScaledVector(U, Math.sin(theta) * Math.cos(phi)).addScaledVector(V, Math.sin(theta) * Math.sin(phi));
+    const place = (obj: THREE.Object3D & { material: THREE.Material | THREE.Material[]; geometry: THREE.BufferGeometry }, order = 14) => {
+      const mat = obj.material as THREE.Material;
+      mat.depthWrite = false;
+      mat.transparent = true;
+      obj.renderOrder = order;
+      obj.raycast = () => {};
+      disposables.push(obj.geometry, mat);
+      group.add(obj);
+    };
+    const line = (pts: THREE.Vector3[], color: number, opacity: number, loop = false) => {
+      const geom = new THREE.BufferGeometry().setFromPoints(pts);
+      const mat = new THREE.LineBasicMaterial({ color, opacity, transparent: true, depthTest: true });
+      place(loop ? new THREE.LineLoop(geom, mat) : new THREE.Line(geom, mat));
+    };
+    for (const p of g.planes) {
+      const phi = (p.azimuth * Math.PI) / 180;
+      const arc: THREE.Vector3[] = [];
+      for (let k = -30; k <= 30; k++) {
+        const th = (k / 30) * (Math.PI / 2) * 0.98;
+        const d = N.clone().multiplyScalar(Math.cos(th)).addScaledVector(U, Math.sin(th) * Math.cos(phi)).addScaledVector(V, Math.sin(th) * Math.sin(phi));
+        arc.push(O.clone().addScaledVector(d, L));
+      }
+      // the fan: triangles from the middle to the arc
+      const pos: number[] = [];
+      for (let k = 0; k < arc.length - 1; k++) pos.push(O.x, O.y, O.z, arc[k].x, arc[k].y, arc[k].z, arc[k + 1].x, arc[k + 1].y, arc[k + 1].z);
+      const fg = new THREE.BufferGeometry();
+      fg.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      const fm = new THREE.MeshBasicMaterial({ color: p.color, opacity: 0.12, transparent: true, side: THREE.DoubleSide, depthTest: true, depthWrite: false });
+      place(new THREE.Mesh(fg, fm), 13);
+      line([O.clone(), ...arc, O.clone()], p.color, 0.9);
+    }
+    for (const deg of g.cones) {
+      const th = (deg * Math.PI) / 180;
+      const ring: THREE.Vector3[] = [];
+      for (let k = 0; k < 96; k++) ring.push(O.clone().addScaledVector(dirAt(th, (k / 96) * Math.PI * 2), L));
+      line(ring, 0xf59e0b, 0.9, true);
+      for (let k = 0; k < 4; k++) line([O.clone(), ring[k * 24].clone()], 0xf59e0b, 0.35);
+    }
+    if (g.beam) {
+      const dir = new THREE.Vector3(g.beam[0], g.beam[1], g.beam[2]).normalize();
+      const arrow = new THREE.ArrowHelper(dir, O, L * 1.05, 0xe11d48, L * 0.09, L * 0.05);
+      for (const part of [arrow.line, arrow.cone] as THREE.Mesh[]) {
+        const mat = part.material as THREE.Material;
+        mat.depthTest = false;
+        mat.depthWrite = false;
+        mat.transparent = true;
+        part.renderOrder = 15;
+        part.raycast = () => {};
+        disposables.push(part.geometry, mat);
+      }
+      group.add(arrow);
     }
   }
 
@@ -556,5 +631,5 @@ export function useResultsOverlay(viewer: Viewer) {
     group.removeFromParent();
   });
 
-  return { clear, clearRays, setMaps, pickMap, setMarkers, setMapAxes, setViewArrows, setRays, setLedMarkers, setSlice, clearSlice };
+  return { clear, clearRays, setMaps, pickMap, setMarkers, setMapAxes, setViewArrows, setAngleGuides, setRays, setLedMarkers, setSlice, clearSlice };
 }

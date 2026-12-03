@@ -517,6 +517,20 @@
 .lc-axis text { fill: var(--neutral-9); font-size: 9px; }
 .lc-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.74rem; color: var(--neutral-10); }
 .lc-legend i { display: inline-block; width: 10px; height: 3px; margin-right: 4px; vertical-align: middle; border-radius: 2px; }
+.lc-legend i.lc-dash { height: 0; background: none; border-top: 2px dashed; border-radius: 0; width: 12px; }
+
+/* angle views (intensity by angle, flux in a cone, polar plot, light on planes) */
+.ang-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 4px 0 8px; font-size: 0.78rem; }
+.cmp-name { width: 150px; font: inherit; font-size: 0.78rem; padding: 2px 6px; }
+.ang-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+.ang-polar { width: 100%; max-width: 360px; display: block; margin: 0 auto; }
+.ang-polar text { font-size: 7.5px; fill: var(--neutral-10); }
+.ang-polar .ring { fill: none; stroke: var(--neutral-5); stroke-width: 0.5; }
+.ang-polar .spoke { stroke: var(--neutral-4); stroke-width: 0.5; }
+.ang-opts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.78rem; margin-top: 6px; }
+.ang-opts label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.ang-opts input[type="text"] { width: 130px; font: inherit; font-size: 0.75rem; padding: 1px 4px; }
+.ang-maps { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin-top: 8px; }
 
 /* chromaticity */
 .chroma { display: flex; flex-direction: column; gap: 4px; }

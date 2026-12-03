@@ -29,6 +29,11 @@ NSPECIAL = 8
 # leaves between two edge angles, per pixel, so the Results panel can show another cone angle without tracing again
 NRING = 6
 
+# the exit light by direction: NQT polar bins over 0..90 deg from the surface normal times NQAZ azimuth bins around it (counted from the
+# detector's U axis), luminous weight only. The Results panel cuts any plane through it (polar plots, flux inside a cone, far-field maps)
+NQT = 36
+NQAZ = 24
+
 # params slots
 P_EPS, P_RR, P_MAXB, P_ESCLEN, P_NREC, P_MAXPTS, P_NTH = 0, 1, 2, 3, 4, 5, 6
 P_ANA = 7  # 1 = per-ray analysis tags, face tallies and deposit records
@@ -246,6 +251,8 @@ def step_kernel(
     rtag, lastg, lastf, outc, dep_pix, dep_w,
     tri_group, tri_gface, tri_tface,
     face_t, face_from, face_to,
+    # the exit light by polar and azimuth angle (chunk, detector, NQT, NQAZ)
+    dirq_buf,
 ):
     n = o.shape[0]
     ana = params[P_ANA] > 0.5
@@ -685,6 +692,29 @@ def step_kernel(
                         dir_buf[c, di, thb, 0] += tw * cx0
                         dir_buf[c, di, thb, 1] += tw * cy0
                         dir_buf[c, di, thb, 2] += tw * cz0
+                        if det_mode[di] == 1:
+                            nnx, nny, nnz = -gx, -gy, -gz
+                        else:
+                            nnx, nny, nnz = det_n[di, 0], det_n[di, 1], det_n[di, 2]
+                        # azimuth of the ray around that normal, from the detector's U axis (its part across the normal)
+                        ux, uy, uz = det_u[di, 0], det_u[di, 1], det_u[di, 2]
+                        ud = ux * nnx + uy * nny + uz * nnz
+                        ux, uy, uz = ux - ud * nnx, uy - ud * nny, uz - ud * nnz
+                        ul = math.sqrt(ux * ux + uy * uy + uz * uz)
+                        if ul < 1e-6:
+                            ux, uy, uz = det_v[di, 0], det_v[di, 1], det_v[di, 2]
+                            ud = ux * nnx + uy * nny + uz * nnz
+                            ux, uy, uz = ux - ud * nnx, uy - ud * nny, uz - ud * nnz
+                            ul = math.sqrt(ux * ux + uy * uy + uz * uz)
+                        if ul > 1e-9:
+                            ux, uy, uz = ux / ul, uy / ul, uz / ul
+                            wx, wy, wz = nny * uz - nnz * uy, nnz * ux - nnx * uz, nnx * uy - nny * ux
+                            az = math.atan2(tx * wx + ty * wy + tz * wz, tx * ux + ty * uy + tz * uz)
+                            if az < 0.0:
+                                az += 2.0 * math.pi
+                            ab = min(int(az / (2.0 * math.pi) * NQAZ), NQAZ - 1)
+                            qb = min(int(math.acos(min(ct, 1.0)) / (0.5 * math.pi) * NQT), NQT - 1)
+                            dirq_buf[c, di, qb, ab] += tw * cy0
                     else:
                         special[c, BACK] += tw
                 if forced:

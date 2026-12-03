@@ -5,8 +5,8 @@
       <button class="btn small" :class="{ primary: mode === 'pair' }" @click="mode = 'pair'">Two runs (maps)</button>
       <button class="btn small" :class="{ primary: mode === 'many' }" @click="mode = 'many'">Several runs (table)</button>
       <template v-if="mode === 'pair'">
-        <span class="chip led">A</span> <span class="small">{{ ownLabel }}</span>
-        <span class="chip glass">B</span>
+        <span class="chip led">A</span> <input v-model="nameA" class="cmp-name" type="text" :placeholder="'Name for A (optional)'" title="A name shown instead of A in the tables and charts" /> <span class="small muted">{{ ownLabel }}</span>
+        <span class="chip glass">B</span> <input v-model="nameB" class="cmp-name" type="text" :placeholder="'Name for B (optional)'" title="A name shown instead of B in the tables and charts" />
         <select :value="otherId" @change="$emit('change-other', ($event.target as HTMLSelectElement).value)">
           <option value="">Choose a run…</option>
           <option v-for="r in candidates" :key="r.id" :value="r.id">{{ r.label }}</option>
@@ -22,20 +22,20 @@
     <template v-if="mode === 'pair' && data">
       <div class="res-grid stack">
         <section class="res-card">
-          <HeatMap :axes="false" title="A" :values="data.maps.a" :valid="data.maps.validA" :vmin="options.log ? data.maps.vmax * 0.001 : 0" :vmax="data.maps.vmax" :unit="data.unit" :u-mm="mapAspect" :v-mm="1" :log="options.log" />
+          <HeatMap :axes="false" :title="la" :values="data.maps.a" :valid="data.maps.validA" :vmin="options.log ? data.maps.vmax * 0.001 : 0" :vmax="data.maps.vmax" :unit="data.unit" :u-mm="mapAspect" :v-mm="1" :log="options.log" />
         </section>
         <section class="res-card">
-          <HeatMap :axes="false" title="B" :values="data.maps.b" :valid="data.maps.validB" :vmin="options.log ? data.maps.vmax * 0.001 : 0" :vmax="data.maps.vmax" :unit="data.unit" :u-mm="mapAspect" :v-mm="1" :log="options.log" />
+          <HeatMap :axes="false" :title="lb" :values="data.maps.b" :valid="data.maps.validB" :vmin="options.log ? data.maps.vmax * 0.001 : 0" :vmax="data.maps.vmax" :unit="data.unit" :u-mm="mapAspect" :v-mm="1" :log="options.log" />
         </section>
         <section class="res-card">
-          <HeatMap :axes="false" title="B − A" :values="data.maps.diff" :vmin="-data.maps.dmax" :vmax="data.maps.dmax" :unit="data.unit" :u-mm="mapAspect" :v-mm="1" diverging />
+          <HeatMap :axes="false" :title="`${lb} − ${la}`" :values="data.maps.diff" :vmin="-data.maps.dmax" :vmax="data.maps.dmax" :unit="data.unit" :u-mm="mapAspect" :v-mm="1" diverging />
         </section>
       </div>
       <p class="muted small">Both maps share one colour scale and are resampled to the same normalised surface (length and width are scaled to fit).</p>
 
       <section class="res-card">
-        <table class="data-table">
-          <thead><tr><th>Metric</th><th>A</th><th>B</th><th>B − A</th></tr></thead>
+        <PopOut block><table class="data-table">
+          <thead><tr><th>Metric</th><th>{{ la }}</th><th>{{ lb }}</th><th>{{ lb }} − {{ la }}</th></tr></thead>
           <tbody>
             <tr v-for="row in rows" :key="row.label">
               <td>{{ row.label }}</td>
@@ -44,7 +44,7 @@
               <td :class="row.cls">{{ row.delta }}</td>
             </tr>
           </tbody>
-        </table>
+        </table></PopOut>
       </section>
 
       <div class="res-grid">
@@ -56,17 +56,19 @@
         </section>
       </div>
 
+      <AngularPanel :items="angularItems" :title="`Light by direction: ${la} vs ${lb}`" />
+
       <section class="res-card">
-        <div class="hm-title"><span>Where the light goes: A vs B</span></div>
-        <table class="data-table">
-          <thead><tr><th>Destination</th><th>A</th><th>B</th><th>B − A</th></tr></thead>
+        <div class="hm-title"><span>Where the light goes: {{ la }} vs {{ lb }}</span></div>
+        <PopOut block><table class="data-table">
+          <thead><tr><th>Destination</th><th>{{ la }}</th><th>{{ lb }}</th><th>{{ lb }} − {{ la }}</th></tr></thead>
           <tbody>
             <tr v-for="l in lossRows" :key="l.name">
               <td>{{ l.name }}</td><td>{{ fmtPct(l.a) }}</td><td>{{ fmtPct(l.b) }}</td>
               <td :class="l.kind === 'exit' ? (l.b - l.a >= 0 ? 'good' : 'bad') : ''">{{ signed((l.b - l.a) * 100, 1) }} pts</td>
             </tr>
           </tbody>
-        </table>
+        </table></PopOut>
       </section>
     </template>
     <p v-else-if="mode === 'pair' && !otherId && candidates.length" class="muted center">Choose a second run to compare with.</p>
@@ -74,8 +76,10 @@
 </template>
 
 <script setup lang="ts">
+import PopOut from "./PopOut.vue";
 import { computed, ref, watch } from "vue";
 import { AlertTriangle, X } from "lucide-vue-next";
+import AngularPanel from "./AngularPanel.vue";
 import { api, type Analysis, type CompareResult } from "../api";
 import { revisionName, useWorkspace } from "../composables/useWorkspace";
 import { fmtNum, fmtPct } from "../utils/colormap";
@@ -91,6 +95,11 @@ const data = ref<CompareResult | null>(null);
 const error = ref("");
 const candidates = ref<{ id: string; label: string }[]>([]);
 const ownLabel = ref("this run");
+/** Names to show instead of A and B (for tables and charts that are shared). */
+const nameA = ref("");
+const nameB = ref("");
+const la = computed(() => nameA.value.trim() || "A");
+const lb = computed(() => nameB.value.trim() || "B");
 
 const allRuns = ref<RunCandidate[]>([]); // every finished run of the project, grouped by design and variant (for the several-runs table)
 const mode = ref<"pair" | "many">("pair");
@@ -193,14 +202,22 @@ const profileSeries = computed(() => {
   const d = data.value;
   if (!d) return [];
   const mk = (label: string, color: string, p: (number | null)[]) => ({ label, color, x: p.map((_, i) => (i / Math.max(p.length - 1, 1)) * 100), y: p });
-  return [mk("A", "#2563eb", d.a.profileU), mk("B", "#ea580c", d.b.profileU)];
+  return [mk(la.value, "#2563eb", d.a.profileU), mk(lb.value, "#ea580c", d.b.profileU)];
+});
+const angularItems = computed(() => {
+  const d = data.value;
+  if (!d) return [];
+  return [
+    { key: "a", label: la.value, color: "#2563eb", angular: d.a.angular },
+    { key: "b", label: lb.value, color: "#ea580c", angular: d.b.angular },
+  ];
 });
 const angleSeries = computed(() => {
   const d = data.value;
   if (!d) return [];
   return [
-    { label: "A", color: "#2563eb", x: d.a.angular.angles, y: d.a.angular.relative as (number | null)[] },
-    { label: "B", color: "#ea580c", x: d.b.angular.angles, y: d.b.angular.relative as (number | null)[] },
+    { label: la.value, color: "#2563eb", x: d.a.angular.angles, y: d.a.angular.relative as (number | null)[] },
+    { label: lb.value, color: "#ea580c", x: d.b.angular.angles, y: d.b.angular.relative as (number | null)[] },
   ];
 });
 </script>

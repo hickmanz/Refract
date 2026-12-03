@@ -65,6 +65,7 @@
         <button class="tbtn" :disabled="!ws.project.value" title="Every finished run of this project, by design and variant, with the headline results" @click="overviewOpen = true"><Table2 :size="16" /><span class="tlabel">Overview</span></button>
         <button class="tbtn" :disabled="!ws.ready.value" title="Suggest materials, LEDs and the exit surface from the CAD" @click="onSuggest"><Wand2 :size="16" /><span class="tlabel">Auto-setup</span></button>
         <button class="tbtn" :disabled="!ws.ready.value" title="Keep this setup but follow the geometry: add or remove LEDs, regenerate the 'only' states" @click="onAdapt"><Replace :size="16" /><span class="tlabel">Adapt setup</span></button>
+        <button class="tbtn" title="What the words and units mean (lumens, lux, candela, polar plots and more)" aria-label="Glossary" @click="glossaryOpen = true"><Info :size="16" /><span class="tlabel">Glossary</span></button>
       </div>
       <span class="tsep" />
       <button class="tbtn icon" :class="{ on: showHotkeys }" title="Keyboard shortcuts" aria-label="Keyboard shortcuts" @click="showHotkeys = !showHotkeys">
@@ -318,6 +319,7 @@
 
     <ContextMenu :visible="menu.visible" :items="menuItems" :x="menu.x" :y="menu.y" @pick="onMenuPick" @close="menu.visible = false" />
     <LibraryDialog v-if="libraryOpen" @close="libraryOpen = false" />
+    <GlossaryDialog v-if="glossaryOpen" @close="glossaryOpen = false" />
     <OverviewDialog v-if="overviewOpen" @close="overviewOpen = false" @open="openOverviewRun" />
   </div>
 </template>
@@ -383,6 +385,8 @@ import { useLivePreview } from "../composables/useLivePreview";
 import { isDark, toggleTheme, viewportBackground } from "../composables/useTheme";
 import { newId, partPattern, resolvePart, ruleFor, sigOf } from "../utils/setup";
 import { drawMap } from "../utils/drawMap";
+import { planeLux, planeSizeMm, type AngularData } from "../utils/angular";
+import { angularView } from "../composables/useAngularView";
 import { exitFrame } from "../utils/analysisText";
 import DesignSwitcher from "../components/DesignSwitcher.vue";
 import RevisionPicker from "../components/RevisionPicker.vue";
@@ -401,6 +405,7 @@ import { DEFAULT_ROOM_LUX } from "../utils/roomLux";
 import ResultsView from "../components/ResultsView.vue";
 import LibraryDialog from "../components/LibraryDialog.vue";
 import OverviewDialog from "../components/OverviewDialog.vue";
+import GlossaryDialog from "../components/GlossaryDialog.vue";
 import ContextMenu, { type MenuItem } from "../components/ContextMenu.vue";
 import ModelTreeOverlay from "../components/viewer/ModelTreeOverlay.vue";
 import SectionPanel from "../components/viewer/SectionPanel.vue";
@@ -663,6 +668,7 @@ const tabs = computed<{ id: TabId; label: string; icon: Component; warn?: string
 
 const libraryOpen = ref(false);
 const overviewOpen = ref(false);
+const glossaryOpen = ref(false);
 async function onSuggest() {
   if (ws.setup.value && (ws.setup.value.leds.length || ws.setup.value.detectors.length) && !confirm("Replace the current setup with a suggestion made from the CAD?")) return;
   try {
@@ -1489,6 +1495,41 @@ const markerReadouts = computed(() =>
 );
 watch(() => av.markers.value, refreshOverlay);
 
+const PLANE_COLORS_INT: Record<number, number> = { 0: 0x2563eb, 45: 0xea580c, 90: 0x16a34a, 135: 0x9333ea };
+/** Draws what the angle views ask for: the fans of the chosen cuts, angle cones, the mean beam direction and the plane maps. */
+function drawAngleViews(ang: AngularData | undefined, diag: number) {
+  if (!ang?.polar || !ang.frame) return;
+  const f = ang.frame;
+  const wants = angularView.show3dPlanes || angularView.showCones || angularView.showBeam;
+  if (wants) {
+    const far = Math.max(0, ...(ang.targets ?? []).map((t) => t.distanceMm));
+    overlay.setAngleGuides({
+      origin: f.origin,
+      u: f.u,
+      v: f.v,
+      n: f.n,
+      length: far > 0 ? far : diag * 0.4,
+      planes: angularView.show3dPlanes ? angularView.planes.map((a) => ({ azimuth: a, color: PLANE_COLORS_INT[a] ?? 0x2563eb })) : [],
+      cones: angularView.showCones ? angularView.coneAngles : [],
+      beam: angularView.showBeam ? (ang.meanBeam?.dir ?? f.n) : null,
+    });
+  }
+  if (angularView.showPlaneMaps) {
+    const maps: Parameters<typeof overlay.setMaps>[0] = [];
+    for (const d of angularView.planeDistances) {
+      const size = planeSizeMm(d);
+      const values = planeLux(ang, d, size, 64);
+      if (!values) continue;
+      const canvas = document.createElement("canvas");
+      drawMap(canvas, values, null, 0, Math.max(...values.flat(), 1e-9), { flipV: false });
+      const c = (a: number, b: number) => f.origin.map((o, i) => o + f.n[i] * d + f.u[i] * a * (size / 2) + f.v[i] * b * (size / 2));
+      maps.push({ corners: [c(-1, -1), c(1, -1), c(1, 1), c(-1, 1)], normal: f.n, canvas, opacity: 0.6 });
+    }
+    if (maps.length) overlay.setMaps(maps, 0.01);
+  }
+}
+watch(angularView, refreshOverlay, { deep: true });
+
 const LED_COLORS = [0xf97316, 0x22c55e, 0x3b82f6, 0xe11d48, 0xa855f7, 0x14b8a6, 0xeab308];
 function refreshOverlay() {
   overlay.clear();
@@ -1535,6 +1576,11 @@ function refreshOverlay() {
     overlay.setMaps(maps, Math.max(diag * 0.0006, 0.01));
     // the dots the user left on the map, with the value that is under them now
     overlay.setMarkers(markerReadouts.value.filter((m) => m.text !== "").map((m) => ({ point: m.marker.point, size: m.marker.size, label: m.text })));
+  }
+  // the angle views of the Results panel (cut planes, cones, mean direction, light on planes in front of the exit)
+  if (!liveOn && activeRun.value && current.value) {
+    const ang = current.value.result.detectors[current.value.detector]?.angular;
+    drawAngleViews(ang, diag);
   }
   // the orientation of the exit map (its axes) is only drawn while the Exit tab is open
   // (they follow the map that is drawn on the model: the opened run's own geometry when its map is shown, else the current setup)

@@ -118,6 +118,7 @@ class RunData:
             "ex": comb("ex", spectral.KM),
             "cone": comb("cone", spectral.KM),
             "dirh": comb("dirh", spectral.KM),
+            "dirq": comb("dirq", spectral.KM) if "dirq" in a else None,  # (ndet, NQT, NQAZ) lm; runs from before it have none
             "ring": comb("ring", spectral.KM) if "ring" in a else None,  # (pixels, NRING) luminous weight in the angle rings around the cone
             "ring_var": var("ring2"),
             "det_pow": comb("det_pow"),
@@ -414,6 +415,7 @@ class RunData:
 
         # angular distribution
         res["angular"] = self._angular(comb, k)
+        res["angular"].update(self._angular_planes(comb, k))
 
         # per-LED contribution
         leds = []
@@ -498,6 +500,63 @@ class RunData:
             "intensityCd": _arr(inten, 5),
             "relative": _arr(inten / peak if peak > 0 else inten, 4),
             "duvFromNormal": duv,
+        }
+
+    def _angular_planes(self, comb: dict, k: int) -> dict:
+        """The exit light by polar angle from the surface normal and azimuth around it (from the detector's U axis), the detector's
+        frame, the mean beam direction and where the other detectors sit as seen from this one. Empty for runs from before it was tallied."""
+        det = self.scene["detectors"][k]
+        q = comb.get("dirq")
+        flat = int(det.get("mode", 0)) == 0
+        if q is None or not flat:
+            return {"polar": None}
+        g = np.asarray(q[k], dtype=float)  # (nqt, naz) lm
+        if not np.isfinite(g).all() or g.sum() <= 0:
+            return {"polar": None}
+        nqt, naz = g.shape
+        n = np.array(det["n"], dtype=float)
+        u = np.array(det["u"], dtype=float)
+        u = u - np.dot(u, n) * n
+        u /= max(np.linalg.norm(u), 1e-12)
+        v = np.cross(n, u)
+        ext = det["ext"]
+        centre = np.array(det["origin"], dtype=float) + np.array(det["u"]) * 0.5 * (ext[0] + ext[1]) + np.array(det["v"]) * 0.5 * (ext[2] + ext[3])
+        th = (np.arange(nqt) + 0.5) * (0.5 * np.pi / nqt)
+        ph = (np.arange(naz) + 0.5) * (2.0 * np.pi / naz)
+        vec = np.stack([np.outer(np.sin(th), np.cos(ph)), np.outer(np.sin(th), np.sin(ph)), np.outer(np.cos(th), np.ones(naz))], axis=-1)
+        mean = (vec * g[..., None]).sum(axis=(0, 1)) / g.sum()
+        mean_polar = float(np.degrees(np.arccos(np.clip(mean[2] / max(np.linalg.norm(mean), 1e-12), -1, 1))))
+        mean_az = float(np.degrees(np.arctan2(mean[1], mean[0])) % 360.0)
+        world_mean = mean[0] * u + mean[1] * v + mean[2] * n
+        targets = []
+        for j, o in enumerate(self.scene["detectors"]):
+            if j == k:
+                continue
+            eo = o["ext"]
+            ou, ov = np.array(o["u"], dtype=float), np.array(o["v"], dtype=float)
+            org = np.array(o["origin"], dtype=float)
+            corners = [org + ou * a + ov * b for a, b in ((eo[0], eo[2]), (eo[1], eo[2]), (eo[1], eo[3]), (eo[0], eo[3]))]
+            pts, ok = [], True
+            for c in corners:
+                d = c - centre
+                dl = np.linalg.norm(d)
+                if dl < 1e-9:
+                    ok = False
+                    break
+                lz = float(np.dot(d, n)) / dl
+                if lz <= 0.0:
+                    ok = False
+                    break
+                pts.append([_f(np.degrees(np.arccos(min(lz, 1.0))), 2), _f(np.degrees(np.arctan2(np.dot(d, v), np.dot(d, u))) % 360.0, 2)])
+            if not ok:
+                continue
+            mid = np.array(o["origin"]) + ou * 0.5 * (eo[0] + eo[1]) + ov * 0.5 * (eo[2] + eo[3]) - centre
+            targets.append({"id": o["id"], "name": o["name"], "corners": pts, "maxPolarDeg": max(p[0] for p in pts), "minPolarDeg": min(p[0] for p in pts), "distanceMm": _f(float(np.linalg.norm(mid)), 1)})
+        return {
+            "polar": {"nPolar": int(nqt), "nAzimuth": int(naz), "fluxLm": _arr(g, 6)},
+            "frame": {"origin": _arr(centre, 3), "u": _arr(u, 6), "v": _arr(v, 6), "n": _arr(n, 6)},
+            "meanBeam": {"polarDeg": _f(mean_polar, 2), "azimuthDeg": _f(mean_az, 2), "dir": _arr(world_mean / max(np.linalg.norm(world_mean), 1e-12), 5)},
+            "targets": targets,
         }
 
     # -- summary for lists ---------------------------------------------------------------------------------

@@ -7,7 +7,7 @@
     <div v-if="error" class="notice warn"><AlertTriangle :size="15" /><span>{{ error }}</span></div>
     <div v-else-if="loading && !families.length" class="muted small"><div class="spinner small" /> Grouping the rays…</div>
 
-    <table v-if="families.length" class="data-table compact">
+    <PopOut block v-if="families.length"><table class="data-table compact">
       <thead><tr><th>Route</th><th>Share of exit light</th><th title="Mean number of bounces of these rays">Bounces</th></tr></thead>
       <tbody>
         <tr v-for="f in families" :key="f.id" class="clickable" :class="{ sel: selected === f.id }" @click="selected = f.id">
@@ -16,7 +16,7 @@
           <td>{{ f.meanBounces.toFixed(1) }}</td>
         </tr>
       </tbody>
-    </table>
+    </table></PopOut>
     <p v-else-if="!loading && !error" class="muted small">No routes were logged for this run.</p>
 
     <div v-if="current" class="ana-detail">
@@ -43,6 +43,7 @@
 </template>
 
 <script setup lang="ts">
+import PopOut from "../PopOut.vue";
 import { computed, ref, watch } from "vue";
 import { AlertTriangle, Box } from "lucide-vue-next";
 import { api, type AnalysisFamily } from "../../api";

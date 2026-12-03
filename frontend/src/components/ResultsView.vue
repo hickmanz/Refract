@@ -143,6 +143,8 @@
         </section>
       </div>
 
+      <AngularPanel :items="angularItems" :title="isRcv ? 'Reflected light by direction' : 'Light by direction'" show3d />
+
       <!-- per LED -->
       <section class="res-card">
         <div class="hm-title"><span>Contribution of each LED</span></div>
@@ -152,12 +154,12 @@
             <div class="muted small">{{ fmtPct(l.shareOfExit, 0) }} of the {{ isRcv ? "light on the receiver" : "exit light" }} · efficiency {{ fmtPct(l.efficiency) }}</div>
           </div>
         </div>
-        <table class="data-table">
+        <PopOut block><table class="data-table">
           <thead><tr><th>LED</th><th>Emitted lm</th><th>{{ isRcv ? "At receiver lm" : "At exit lm" }}</th><th>Efficiency</th><th>Share</th></tr></thead>
           <tbody>
             <tr v-for="l in det.leds" :key="l.id"><td>{{ l.name }}</td><td>{{ fmtNum(l.emittedLm) }}</td><td>{{ fmtNum(l.exitLm) }}</td><td>{{ fmtPct(l.efficiency) }}</td><td>{{ fmtPct(l.shareOfExit, 0) }}</td></tr>
           </tbody>
-        </table>
+        </table></PopOut>
       </section>
 
       <!-- where did the light go -->
@@ -175,12 +177,14 @@
 </template>
 
 <script setup lang="ts">
+import PopOut from "./PopOut.vue";
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { AlertTriangle, Download, GitCompare, Info } from "lucide-vue-next";
 import { api, type Analysis, type DetectorResult, type StateResult } from "../api";
 import { fmtNum, fmtPct } from "../utils/colormap";
 import HeatMap from "./HeatMap.vue";
 import LineChart from "./LineChart.vue";
+import AngularPanel from "./AngularPanel.vue";
 import LossBar from "./LossBar.vue";
 import ChromaticityPlot from "./ChromaticityPlot.vue";
 import CompareView from "./CompareView.vue";
@@ -260,6 +264,7 @@ const noisy = computed(() => (result.value?.rays ?? 0) < 100000);
 const uAxis = computed(() => (det.value ? det.value.profileU.map((_, i) => ((i + 0.5) / det.value!.nu) * det.value!.uExtentMm) : []));
 const vAxis = computed(() => (det.value ? det.value.profileV.map((_, i) => ((i + 0.5) / det.value!.nv) * det.value!.vExtentMm) : []));
 const roiText = computed(() => (analysis.roi ? `Statistics use the selected region (${analysis.roi.map((x) => (x * 100).toFixed(0)).join(", ")} %).` : `Statistics use the whole ${isRcv.value ? "receiver" : "exit surface"}.`));
+const angularItems = computed(() => (det.value ? [{ key: "run", label: det.value.name, color: "#2563eb", angular: det.value.angular }] : []));
 const angularSeries = computed(() => {
   const a = det.value?.angular;
   if (!a) return [];

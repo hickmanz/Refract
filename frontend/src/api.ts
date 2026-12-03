@@ -1,4 +1,5 @@
 // Thin client for the local Python server.
+import type { AngularData } from "./utils/angular";
 
 export type JobStatus = "queued" | "running" | "ready" | "failed" | "cancelled";
 
@@ -597,7 +598,7 @@ export interface DetectorResult {
   appearance?: number[][][];
   profileU: (number | null)[];
   profileV: (number | null)[];
-  angular: { angles: number[]; intensityCd: number[]; relative: number[]; duvFromNormal: number[] | null };
+  angular: AngularData;
   leds: LedResult[];
 }
 export interface LossItem {

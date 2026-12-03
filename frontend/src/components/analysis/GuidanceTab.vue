@@ -28,20 +28,20 @@
           diverging
         />
         <div class="ana-stats">
-          <table class="data-table compact">
+          <PopOut block><table class="data-table compact">
             <thead><tr><th></th><th>Now</th><th>If the advice is followed</th></tr></thead>
             <tbody>
               <tr><td>CV (spread)</td><td>{{ fmtPct(g.current.cv, 1) }}</td><td :class="better(g.predicted.cv, g.current.cv)">{{ fmtPct(g.predicted.cv, 1) }}</td></tr>
               <tr><td>Darkest / average</td><td>{{ fmtPct(g.current.minOverAvg, 0) }}</td><td :class="better(g.current.minOverAvg, g.predicted.minOverAvg)">{{ fmtPct(g.predicted.minOverAvg, 0) }}</td></tr>
               <tr><td>Brightest / average</td><td>{{ fmtPct(g.current.maxOverAvg, 0) }}</td><td :class="better(g.predicted.maxOverAvg, g.current.maxOverAvg)">{{ fmtPct(g.predicted.maxOverAvg, 0) }}</td></tr>
             </tbody>
-          </table>
+          </table></PopOut>
           <p class="muted small">{{ g.note }}</p>
         </div>
       </div>
 
       <h4 class="ana-h">Surfaces to change</h4>
-      <table v-if="g.suggestions.length" class="data-table compact">
+      <PopOut block v-if="g.suggestions.length"><table class="data-table compact">
         <thead><tr><th>Surface</th><th title="Share of the light on the exit surface that came off it">Share</th><th>Scale</th><th>Change</th><th>Advice</th></tr></thead>
         <tbody>
           <tr v-for="s in g.suggestions" :key="s.group" :class="{ quiet: Math.abs(s.changePct) < 5 }">
@@ -52,13 +52,14 @@
             <td class="advice">{{ s.advice }}</td>
           </tr>
         </tbody>
-      </table>
+      </table></PopOut>
       <p v-else class="muted small">No surface stands out: the light is already spread as evenly as these surfaces can make it.</p>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
+import PopOut from "../PopOut.vue";
 import { computed, ref, watch } from "vue";
 import { AlertTriangle } from "lucide-vue-next";
 import { api, type Guidance } from "../../api";

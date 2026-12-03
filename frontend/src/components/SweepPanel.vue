@@ -54,7 +54,7 @@
         <LineChart title="Efficiency and uniformity" :series="sw.series" :x-label="sw.unit" y-label="%" />
         <LineChart title="Colour spread (max Δu′v′)" :series="sw.colorSeries" :x-label="sw.unit" y-label="Δu′v′" />
       </template>
-      <table class="data-table compact">
+      <PopOut block><table class="data-table compact">
         <thead><tr><th>{{ sw.label }}</th><th>Efficiency</th><th>Min/max</th><th>Hotspots</th><th>Δu′v′</th><th /></tr></thead>
         <tbody>
           <tr v-for="r in sw.runs" :key="r.id" :class="{ clickable: r.status === 'ready' }" @click="r.status === 'ready' && $emit('open', r.id)">
@@ -69,12 +69,13 @@
             <td />
           </tr>
         </tbody>
-      </table>
+      </table></PopOut>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
+import PopOut from "./PopOut.vue";
 import { computed, ref, watch } from "vue";
 import { Play, Trash2 } from "lucide-vue-next";
 import { api, type RunMeta, type SweepInfo } from "../api";
