@@ -10,7 +10,7 @@ import numpy as np
 from . import library as lib
 from . import store
 from .engine import kernels, solvers, sources, tracer
-from .engine.scene import build_scene
+from .engine.scene import apply_part_offsets, build_scene
 from .optical_mesh import load_optical
 
 DEFAULT_SETTINGS = {
@@ -55,6 +55,7 @@ def run_simulation(rid: str, runid: str, progress: Callable[[str, float], None])
 
     t_start = time.time()
     progress("Building scene", 0.0)
+    opt, opt_doc = apply_part_offsets(opt, opt_doc, setup)
     scene = build_scene(opt, opt_doc, setup, library)
     if not scene.detectors:
         raise ValueError("The setup has no detector. Pick the exit surface faces first.")

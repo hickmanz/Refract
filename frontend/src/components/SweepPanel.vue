@@ -7,19 +7,23 @@
       Your setup is not changed.
     </p>
 
-    <p v-if="!diffusers.length" class="muted small">Give the light pipe a material in the Parts tab first.</p>
+    <p v-if="!choices.length" class="muted small">Give the light pipe a material in the Parts tab first.</p>
     <template v-else>
-      <label class="mini">
-        <span>Part</span>
-        <select v-model="partId">
-          <option v-for="d in diffusers" :key="d.inst.id" :value="d.inst.id">{{ d.inst.name }} ({{ d.material }})</option>
-        </select>
-      </label>
       <label class="mini">
         <span>Parameter</span>
         <select v-model="parameter">
           <option v-for="p in PARAMS" :key="p.id" :value="p.id">{{ p.label }} ({{ p.unit }})</option>
         </select>
+      </label>
+      <label class="mini">
+        <span>Part</span>
+        <select v-model="partId">
+          <option v-for="d in choices" :key="d.inst.id" :value="d.inst.id">{{ d.inst.name }}{{ d.material ? ` (${d.material})` : "" }}</option>
+        </select>
+      </label>
+      <label v-if="isOffset" class="mini">
+        <span>Move along</span>
+        <select v-model="axis"><option value="x">X</option><option value="y">Y</option><option value="z">Z</option></select>
       </label>
       <div class="inline">
         <label class="mini narrow"><span>From</span><input v-model.number="from" type="number" step="any" /></label>
@@ -44,7 +48,7 @@
     <h4>Parameter sweeps</h4>
     <div v-for="sw in sweeps" :key="sw.id" class="sweep-card">
       <div class="part-head">
-        <strong class="small">{{ sw.label }} sweep, {{ sw.part }}</strong>
+        <strong class="small">{{ sw.label }}{{ sw.axis ? ` ${sw.axis.toUpperCase()}` : "" }} sweep, {{ sw.part }}</strong>
         <span class="spacer" />
         <span v-if="sw.pending" class="muted small">{{ sw.done }} / {{ sw.runs.length }} done</span>
         <button class="icon-btn" title="Delete this sweep" @click="removeSweep(sw)"><Trash2 :size="14" /></button>
@@ -92,7 +96,10 @@ const PARAMS = [
   { id: "tio2_wt_pct", label: "TiO₂ loading", unit: "wt %", from: 0.002, to: 0.2, spacing: "log" },
   { id: "diameter_um", label: "TiO₂ particle diameter", unit: "µm", from: 0.15, to: 0.6, spacing: "lin" },
   { id: "mus", label: "Scattering coefficient", unit: "1/mm", from: 0.1, to: 5, spacing: "log" },
+  { id: "offset_mm", label: "Part offset", unit: "mm", from: 0, to: 3, spacing: "lin" },
 ];
+const isOffset = computed(() => parameter.value === "offset_mm");
+const axis = ref("x");
 const parameter = ref("tio2_wt_pct");
 const from = ref(0.002);
 const to = ref(0.2);
@@ -118,7 +125,14 @@ const diffusers = computed(() => {
     .filter((x) => x.eff.enabled && isVolumeMaterial(ws.library.value, x.eff.material))
     .map((x) => ({ inst: x.inst, material: ws.library.value?.materials[x.eff.material!]?.name ?? x.eff.material! }));
 });
-watch(diffusers, (d) => {
+/** Parts that can be moved: every enabled one. */
+const movable = computed(() => {
+  const s = ws.setup.value;
+  if (!s) return [];
+  return ws.parts.value.filter((inst) => resolvePart(inst, s.parts).enabled).map((inst) => ({ inst, material: "" }));
+});
+const choices = computed(() => (isOffset.value ? movable.value : diffusers.value));
+watch(choices, (d) => {
   if (!d.some((x) => x.inst.id === partId.value)) partId.value = d[0]?.inst.id ?? "";
 }, { immediate: true });
 
@@ -145,7 +159,7 @@ async function start() {
   try {
     await ws.saveNow();
     const p = PARAMS.find((x) => x.id === parameter.value)!;
-    await api.createSweep(ws.rid.value, { name: p.label, parameter: parameter.value, part: partPattern(inst, ws.parts.value), values: values.value, settings: { rays: rays.value } });
+    await api.createSweep(ws.rid.value, { name: p.label, parameter: parameter.value, part: partPattern(inst, ws.parts.value), axis: isOffset.value ? axis.value : undefined, values: values.value, settings: { rays: rays.value } });
     await ws.loadRuns();
     emit("started");
   } catch (e) {

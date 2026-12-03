@@ -83,6 +83,22 @@
       </div>
     </section>
 
+    <!-- ───────── angle views ───────── -->
+    <section class="layer"><details class="dock-fold">
+      <summary><h4 class="dock-h"><Compass :size="14" /> Beam angles</h4></summary>
+      <template v-if="hasAngles">
+        <label v-if="(angleDetectors?.length ?? 0) > 1" class="mini inline" title="Which exit the angle views are drawn for (independent of the map you are looking at)">
+          <span>Exit</span>
+          <select :value="angleView.detectorId ?? angleDetectors?.[0]?.id" @change="angleView.detectorId = ($event.target as HTMLSelectElement).value">
+            <option v-for="d in angleDetectors" :key="d.id" :value="d.id">{{ d.name }}</option>
+          </select>
+        </label>
+        <AngleViewControls chips />
+        <p class="muted small">Drawn from the middle of the exit surface. The beam shape is the polar-plot curve of each cut, the cones are labelled with the light inside them, and the arrow is the average direction. More under Light by direction in the results.</p>
+      </template>
+      <p v-else class="muted small">{{ !hasRun ? "Open a run to see its beam angles." : anglesMissing || "This run was made before the beam directions were recorded: run it again to see them here." }}</p>
+    </details></section>
+
     <!-- ───────── surfaces ───────── -->
     <section class="layer">
       <h4 class="dock-h"><Layers :size="14" /> Surfaces</h4>
@@ -313,7 +329,9 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { AlertTriangle, BarChart3, ChevronDown, ChevronUp, Info, Layers, Map, MapPin, MousePointerClick, RotateCcw, ScanSearch, Waypoints, X } from "lucide-vue-next";
+import { AlertTriangle, BarChart3, ChevronDown, ChevronUp, Compass, Info, Layers, Map, MapPin, MousePointerClick, RotateCcw, ScanSearch, Waypoints, X } from "lucide-vue-next";
+import AngleViewControls from "./AngleViewControls.vue";
+import { useAngularView } from "../composables/useAngularView";
 import type { FaceReport, FlowItem, RaysFilter, RunMeta } from "../api";
 import { EVENTS, LED_PALETTE, injectAnalysisView, type AnalysisCtx } from "../composables/useAnalysisView";
 import { useWorkspace } from "../composables/useWorkspace";
@@ -323,7 +341,8 @@ import { fmtAgo } from "../utils/format";
 import BarList from "./BarList.vue";
 import FootprintMap from "./analysis/FootprintMap.vue";
 
-defineProps<{ ctx: AnalysisCtx | null; hasRun: boolean; runId: string | null; runs: RunMeta[]; markerRows: { id: number; n: number; text: string }[] }>();
+const angleView = useAngularView();
+const props = defineProps<{ ctx: AnalysisCtx | null; hasRun: boolean; runId: string | null; runs: RunMeta[]; markerRows: { id: number; n: number; text: string }[]; hasAngles?: boolean; angleDetectors?: { id: string; name: string }[]; anglesMissing?: string }>();
 const collapsed = ref(false);
 const emit = defineEmits<{ close: []; "open-results": []; "pick-run": [runId: string] }>();
 function runLabel(r: RunMeta): string {
@@ -415,6 +434,12 @@ const densityText = computed(() => {
 .grad { flex: 1; height: 8px; border-radius: 4px; border: 1px solid var(--neutral-4); display: inline-block; }
 .hit-legend { display: flex; flex-direction: column; gap: 4px; }
 .switch.disabled { opacity: 0.5; }
+.dock-fold > summary { cursor: pointer; list-style: none; }
+.dock-fold > summary::-webkit-details-marker { display: none; }
+.dock-fold > summary h4 { display: inline-flex; margin: 0; }
+.dock-fold > summary h4::after { content: "▸"; margin-left: 6px; color: var(--neutral-9); }
+.dock-fold[open] > summary h4::after { content: "▾"; }
+.dock-fold[open] > summary { margin-bottom: 6px; }
 .marker-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 0.8rem; }
 .marker-list li { display: flex; align-items: center; gap: 6px; }
 .marker-n { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: var(--neutral-12); color: var(--neutral-1); font-size: 0.7rem; font-weight: 700; flex: none; }

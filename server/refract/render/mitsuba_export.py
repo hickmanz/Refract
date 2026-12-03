@@ -25,7 +25,7 @@ import numpy as np
 from .. import store
 from ..engine import sources, spectral
 from ..envutil import env
-from ..engine.scene import Scene, build_scene
+from ..engine.scene import Scene, apply_part_offsets, build_scene
 from ..optical_mesh import load_optical
 from ..simrun import effective_states
 
@@ -432,6 +432,7 @@ def build_mitsuba_scene(rid: str, setup: dict, library: dict, state_id: str | No
     mdir = store.rev_dir(rid)
     opt = load_optical(mdir / "optical.npz")
     opt_doc = store.read_json(mdir / "optical.json")
+    opt, opt_doc = apply_part_offsets(opt, opt_doc, setup)
     scene = build_scene(opt, opt_doc, setup, library)
     if not scene.detectors:
         raise ValueError("The setup has no exit surface. Pick it first.")

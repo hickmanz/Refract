@@ -247,6 +247,12 @@
   gap: 8px;
 }
 .part-fields .mini, .led-fields .mini:not(.narrow) { flex: 1; }
+.part-fields { flex-wrap: wrap; }
+.part-fields .move-row { flex: 1 1 100%; }
+.move-inputs { display: flex; align-items: center; gap: 6px; }
+.move-inputs label { display: flex; align-items: center; gap: 3px; flex: 1; min-width: 0; font-weight: 400; }
+.move-inputs label em { font-style: normal; color: var(--neutral-9); }
+.move-inputs input { width: 100%; min-width: 0; box-sizing: border-box; }
 .led-place {
   display: flex;
   align-items: center;

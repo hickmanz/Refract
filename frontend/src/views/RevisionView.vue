@@ -291,7 +291,7 @@
         <!-- right: Live and Analysis stack under the simulation buttons instead of overlapping -->
         <div v-if="!resultsCover" class="right-dock">
           <LivePanel v-if="livePanelOpen && ws.ready.value" :live="live" :view="view" @close="livePanelOpen = false" />
-          <AnalysisDock v-if="dockShown" :ctx="dockCtx" :has-run="!!activeRun" :run-id="activeRun" :runs="pickableRuns" :marker-rows="markerReadouts.map((m) => ({ id: m.marker.id, n: m.n, text: m.text || 'map not shown' }))" @close="dockOpen = false" @open-results="resultsShown = true" @pick-run="pickRunForDock" />
+          <AnalysisDock v-if="dockShown" :has-angles="hasAngles" :angle-detectors="angleDetectors" :angles-missing="anglesMissing" :ctx="dockCtx" :has-run="!!activeRun" :run-id="activeRun" :runs="pickableRuns" :marker-rows="markerReadouts.map((m) => ({ id: m.marker.id, n: m.n, text: m.text || 'map not shown' }))" @close="dockOpen = false" @open-results="resultsShown = true" @pick-run="pickRunForDock" />
         </div>
 
         <HotkeyOverlay :hotkeys="viewer.hotkeys.activeHotkeys.value" :visible="showHotkeys" />
@@ -385,7 +385,7 @@ import { useLivePreview } from "../composables/useLivePreview";
 import { isDark, toggleTheme, viewportBackground } from "../composables/useTheme";
 import { newId, partPattern, resolvePart, ruleFor, sigOf } from "../utils/setup";
 import { drawMap } from "../utils/drawMap";
-import { planeLux, planeSizeMm, type AngularData } from "../utils/angular";
+import { fluxInCone, intensityPlane, planeLux, planeSizeMm, type AngularData } from "../utils/angular";
 import { angularView } from "../composables/useAngularView";
 import { exitFrame } from "../utils/analysisText";
 import DesignSwitcher from "../components/DesignSwitcher.vue";
@@ -819,9 +819,27 @@ const meshOverlay = useOpticalMeshOverlay(viewer);
 watch(() => sceneCtl.shownIds.value.join(","), () => (ws.shownParts.value = sceneCtl.shownIds.value), { immediate: true });
 /** Parts whose mesh is drawn: every shown part with the toolbar toggle on, otherwise the ones ticked in the Parts tab. */
 const meshIds = computed(() => (ws.meshAll.value ? ws.shownParts.value : ws.meshParts.value));
+/** Parts the setup moves ({ instanceId: [dx, dy, dz] } in mm): the model and the optical mesh are drawn at these positions. */
+const partOffsets = computed(() => {
+  const out: Record<string, [number, number, number]> = {};
+  const rules = ws.setup.value?.parts ?? [];
+  if (!rules.some((r) => r.offset)) return out;
+  for (const inst of ws.parts.value) {
+    const o = resolvePart(inst, rules).offset;
+    if (o[0] || o[1] || o[2]) out[inst.id] = o;
+  }
+  return out;
+});
+const partOffsetsKey = computed(() => JSON.stringify(partOffsets.value));
+watch(
+  () => [partOffsetsKey.value, viewer.modelLoaded.value] as const,
+  ([, loaded]) => loaded && viewer.setPartOffsets(partOffsets.value),
+  { immediate: true },
+);
+
 let meshRequest = 0;
 watch(
-  () => [meshIds.value.join(","), viewer.modelLoaded.value] as const,
+  () => [meshIds.value.join(","), viewer.modelLoaded.value, partOffsetsKey.value] as const,
   async ([ids, loaded]) => {
     const req = ++meshRequest;
     if (!ids || !loaded) {
@@ -829,7 +847,7 @@ watch(
       return;
     }
     try {
-      const mesh = await api.opticalMesh(props.id, ids.split(","));
+      const mesh = await api.opticalMesh(props.id, ids.split(","), partOffsets.value);
       if (req !== meshRequest) return;
       const sel = ws.parts.value.filter((p) => meshIds.value.includes(p.id));
       const thin = Math.min(...sel.map((p) => Math.min(...p.bbox[1].map((v, k) => v - p.bbox[0][k]))));
@@ -1496,6 +1514,36 @@ const markerReadouts = computed(() =>
 watch(() => av.markers.value, refreshOverlay);
 
 const PLANE_COLORS_INT: Record<number, number> = { 0: 0x2563eb, 45: 0xea580c, 90: 0x16a34a, 135: 0x9333ea };
+/** The opened run has the beam directions (runs made before they were tallied do not). */
+const hasAngles = computed(() => !!angleDet.value);
+/** The exits whose beam directions are known (a receiver only measures what arrives, so it has none). */
+const angleDetectors = computed(() => (current.value?.result.detectors ?? []).filter((d) => d.angular?.polar).map((d) => ({ id: d.id, name: d.name })));
+/** The exit the angle views are drawn for: the one picked in the dock, else the one on the map, else the first that has directions. */
+const angleDet = computed(() => {
+  const dets = current.value?.result.detectors ?? [];
+  const withDirs = dets.filter((d) => d.angular?.polar);
+  return withDirs.find((d) => d.id === angularView.detectorId) ?? withDirs.find((d) => d === dets[current.value?.detector ?? 0]) ?? withDirs[0] ?? null;
+});
+/** Why there are no beam directions to show: a receiver on the map, or a run made before they were recorded. */
+const anglesMissing = computed(() => {
+  const d = current.value?.result.detectors[current.value.detector];
+  if (d?.kind === "receiver") return "The exit on the map is a receiver: it measures the light arriving on it, not light leaving. Pick an exit surface (for example the window) to see its beam angles.";
+  return "";
+});
+/** The chosen cuts with the intensity along each (scaled so that the strongest direction of any of them reaches the full length). */
+function planeProfiles(ang: AngularData) {
+  const cuts = angularView.planes.map((a) => ({ a, c: intensityPlane(ang, a) })).filter((x): x is { a: number; c: { x: number[]; y: number[] } } => !!x.c);
+  const peak = Math.max(1e-12, ...cuts.flatMap((x) => x.c.y));
+  return cuts.map((x) => ({ azimuth: x.a, color: PLANE_COLORS_INT[x.a] ?? 0x2563eb, profile: { theta: x.c.x, r: x.c.y.map((v) => v / peak) } }));
+}
+/** What is inside each cone: "30°: 52 lm (41 %)". */
+function coneLabels(ang: AngularData) {
+  const total = fluxInCone(ang, 90);
+  return angularView.coneAngles.map((d) => {
+    const lm = fluxInCone(ang, d);
+    return `${d}°: ${fmtNum(lm)} lm (${total > 0 ? Math.round((100 * lm) / total) : 0} %)`;
+  });
+}
 /** Draws what the angle views ask for: the fans of the chosen cuts, angle cones, the mean beam direction and the plane maps. */
 function drawAngleViews(ang: AngularData | undefined, diag: number) {
   if (!ang?.polar || !ang.frame) return;
@@ -1509,8 +1557,9 @@ function drawAngleViews(ang: AngularData | undefined, diag: number) {
       v: f.v,
       n: f.n,
       length: far > 0 ? far : diag * 0.4,
-      planes: angularView.show3dPlanes ? angularView.planes.map((a) => ({ azimuth: a, color: PLANE_COLORS_INT[a] ?? 0x2563eb })) : [],
+      planes: angularView.show3dPlanes ? planeProfiles(ang) : [],
       cones: angularView.showCones ? angularView.coneAngles : [],
+      coneLabels: angularView.showCones ? coneLabels(ang) : [],
       beam: angularView.showBeam ? (ang.meanBeam?.dir ?? f.n) : null,
     });
   }
@@ -1529,6 +1578,7 @@ function drawAngleViews(ang: AngularData | undefined, diag: number) {
   }
 }
 watch(angularView, refreshOverlay, { deep: true });
+watch(angleDet, refreshOverlay);
 
 const LED_COLORS = [0xf97316, 0x22c55e, 0x3b82f6, 0xe11d48, 0xa855f7, 0x14b8a6, 0xeab308];
 function refreshOverlay() {
@@ -1579,8 +1629,7 @@ function refreshOverlay() {
   }
   // the angle views of the Results panel (cut planes, cones, mean direction, light on planes in front of the exit)
   if (!liveOn && activeRun.value && current.value) {
-    const ang = current.value.result.detectors[current.value.detector]?.angular;
-    drawAngleViews(ang, diag);
+    drawAngleViews(angleDet.value?.angular, diag);
   }
   // the orientation of the exit map (its axes) is only drawn while the Exit tab is open
   // (they follow the map that is drawn on the model: the opened run's own geometry when its map is shown, else the current setup)

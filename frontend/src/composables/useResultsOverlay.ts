@@ -302,7 +302,7 @@ export function useResultsOverlay(viewer: Viewer) {
    * arrow along the mean direction of the light. All are measured from the middle of the exit (`origin`), with the exit's frame
    * (`u`, `v`, `n`); `length` is how far they reach (model units); a cut at azimuth phi lies in the plane of n and cos(phi) u + sin(phi) v.
    */
-  function setAngleGuides(g: { origin: number[]; u: number[]; v: number[]; n: number[]; length: number; planes: { azimuth: number; color: number }[]; cones: number[]; beam: number[] | null }) {
+  function setAngleGuides(g: { origin: number[]; u: number[]; v: number[]; n: number[]; length: number; planes: { azimuth: number; color: number; profile?: { theta: number[]; r: number[] } }[]; cones: number[]; coneLabels?: string[]; beam: number[] | null }) {
     attach();
     const O = new THREE.Vector3(g.origin[0], g.origin[1], g.origin[2]);
     const U = new THREE.Vector3(g.u[0], g.u[1], g.u[2]).normalize();
@@ -325,31 +325,53 @@ export function useResultsOverlay(viewer: Viewer) {
       const mat = new THREE.LineBasicMaterial({ color, opacity, transparent: true, depthTest: true });
       place(loop ? new THREE.LineLoop(geom, mat) : new THREE.Line(geom, mat));
     };
+    // faint reference fan (half circle) so the lobe has a scale, then the lobe itself: radius = intensity in that direction
     for (const p of g.planes) {
       const phi = (p.azimuth * Math.PI) / 180;
-      const arc: THREE.Vector3[] = [];
-      for (let k = -30; k <= 30; k++) {
-        const th = (k / 30) * (Math.PI / 2) * 0.98;
-        const d = N.clone().multiplyScalar(Math.cos(th)).addScaledVector(U, Math.sin(th) * Math.cos(phi)).addScaledVector(V, Math.sin(th) * Math.sin(phi));
-        arc.push(O.clone().addScaledVector(d, L));
-      }
-      // the fan: triangles from the middle to the arc
+      const at = (th: number, r: number) => O.clone().addScaledVector(N.clone().multiplyScalar(Math.cos(th)).addScaledVector(U, Math.sin(th) * Math.cos(phi)).addScaledVector(V, Math.sin(th) * Math.sin(phi)), L * r);
+      const rim: THREE.Vector3[] = [];
+      for (let k = -30; k <= 30; k++) rim.push(at((k / 30) * (Math.PI / 2) * 0.98, 1));
+      line(rim, p.color, 0.25);
+      const prof = p.profile;
+      if (!prof || prof.theta.length < 2) continue;
+      const lobe = prof.theta.map((t, i) => at((t * Math.PI) / 180, Math.max(0.005, prof.r[i])));
       const pos: number[] = [];
-      for (let k = 0; k < arc.length - 1; k++) pos.push(O.x, O.y, O.z, arc[k].x, arc[k].y, arc[k].z, arc[k + 1].x, arc[k + 1].y, arc[k + 1].z);
+      for (let k = 0; k < lobe.length - 1; k++) pos.push(O.x, O.y, O.z, lobe[k].x, lobe[k].y, lobe[k].z, lobe[k + 1].x, lobe[k + 1].y, lobe[k + 1].z);
       const fg = new THREE.BufferGeometry();
       fg.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-      const fm = new THREE.MeshBasicMaterial({ color: p.color, opacity: 0.12, transparent: true, side: THREE.DoubleSide, depthTest: true, depthWrite: false });
-      place(new THREE.Mesh(fg, fm), 13);
-      line([O.clone(), ...arc, O.clone()], p.color, 0.9);
+      place(new THREE.Mesh(fg, new THREE.MeshBasicMaterial({ color: p.color, opacity: 0.3, transparent: true, side: THREE.DoubleSide, depthWrite: false })), 13);
+      line([O.clone(), ...lobe, O.clone()], p.color, 1);
     }
-    for (const deg of g.cones) {
+    const label = (text: string, pos: THREE.Vector3) => {
+      const cv = document.createElement("canvas");
+      cv.width = 256;
+      cv.height = 48;
+      const cx = cv.getContext("2d")!;
+      cx.fillStyle = "rgba(20,20,24,0.8)";
+      cx.fillRect(0, 0, 256, 48);
+      cx.fillStyle = "#fbbf24";
+      cx.font = "bold 26px sans-serif";
+      cx.textAlign = "center";
+      cx.textBaseline = "middle";
+      cx.fillText(text, 128, 25);
+      const mat = new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthTest: false, transparent: true, toneMapped: false });
+      const sp = new THREE.Sprite(mat);
+      sp.position.copy(pos);
+      sp.scale.set(L * 0.32, L * 0.06, 1);
+      sp.renderOrder = 16;
+      sp.raycast = () => {};
+      disposables.push(mat, mat.map as THREE.Texture);
+      group.add(sp);
+    };
+    g.cones.forEach((deg, ci) => {
       const th = (deg * Math.PI) / 180;
       const ring: THREE.Vector3[] = [];
       for (let k = 0; k < 96; k++) ring.push(O.clone().addScaledVector(dirAt(th, (k / 96) * Math.PI * 2), L));
       line(ring, 0xf59e0b, 0.9, true);
       for (let k = 0; k < 4; k++) line([O.clone(), ring[k * 24].clone()], 0xf59e0b, 0.35);
-    }
-    if (g.beam) {
+      const txt = g.coneLabels?.[ci] ?? `${deg}°`;
+      label(txt, ring[0].clone());
+    });    if (g.beam) {
       const dir = new THREE.Vector3(g.beam[0], g.beam[1], g.beam[2]).normalize();
       const arrow = new THREE.ArrowHelper(dir, O, L * 1.05, 0xe11d48, L * 0.09, L * 0.05);
       for (const part of [arrow.line, arrow.cone] as THREE.Mesh[]) {

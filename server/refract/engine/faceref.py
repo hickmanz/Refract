@@ -24,7 +24,14 @@ def instance_face_sigs(opt: dict, inst: dict) -> list[dict | None]:
     cache = opt.setdefault("_face_sigs", {})  # lives and dies with the loaded optical mesh
     key = int(inst["ordinal"])
     if key not in cache:
-        cache[key] = [face_info(opt, inst, f) for f in range(inst["faceCount"])]
+        infos = [face_info(opt, inst, f) for f in range(inst["faceCount"])]
+        off = (opt.get("_offsets") or {}).get(key)
+        if off is not None:  # a moved part: signatures stay in the design frame, in which setups store them
+            for info in infos:
+                if info is not None:
+                    info["centroid"] = (np.asarray(info["centroid"]) - off).tolist()
+                    info["bbox"] = [(np.asarray(b) - off).tolist() for b in info["bbox"]]
+        cache[key] = infos
     return cache[key]
 
 

@@ -63,12 +63,15 @@ export interface EffectivePart {
   material: string | null;
   finish: string;
   faces: Record<string, string>;
+  /** mm, the sum of the offsets of all matching rules */
+  offset: [number, number, number];
 }
 
 export function resolvePart(inst: PartDoc, rules: PartRule[]): EffectivePart {
-  const out: EffectivePart = { enabled: true, material: null, finish: "black", faces: {} };
+  const out: EffectivePart = { enabled: true, material: null, finish: "black", faces: {}, offset: [0, 0, 0] };
   for (const r of rules) {
     if (!nameMatches(r.match, inst)) continue;
+    if (r.offset) out.offset = [out.offset[0] + r.offset[0], out.offset[1] + r.offset[1], out.offset[2] + r.offset[2]];
     if (r.enabled !== undefined) out.enabled = r.enabled;
     if (r.material !== undefined) out.material = r.material;
     if (r.finish) out.finish = r.finish;

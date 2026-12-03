@@ -121,6 +121,8 @@ export interface PartRule {
   finish?: string | null;
   faces?: Record<string, string>;
   face_sigs?: Record<string, Sig>;
+  /** shift of the part in mm [x, y, z] (the offsets of all matching rules add up) */
+  offset?: [number, number, number];
 }
 export interface FaceRef {
   part: string;
@@ -503,6 +505,8 @@ export interface SweepInfo {
   value: number;
   index: number;
   part: string;
+  /** offset_mm sweeps: the axis the part was moved along */
+  axis?: string | null;
 }
 
 // ── results ─────────────────────────────────────────────────────────────────
@@ -1108,8 +1112,9 @@ export const api = {
   duplicateRevision: (id: string, name?: string) => post<{ id: string; projectId: string; variantId: string }>(`/api/revisions/${id}/duplicate`, { name }),
   remesh: (id: string, quality: MeshQuality) => post<{ id: string; projectId: string }>(`/api/revisions/${id}/remesh`, { quality }),
   /** Binary layout: uint32 nverts, uint32 ntris, float32[nverts*3] positions, uint32[ntris*3] indices, float32[ntris] facet angles. */
-  opticalMesh: async (id: string, instanceIds: string[]): Promise<OpticalMesh> => {
-    const res = await fetch(`/api/revisions/${id}/optical-mesh?instances=${encodeURIComponent(instanceIds.join(","))}`);
+  opticalMesh: async (id: string, instanceIds: string[], offsets?: Record<string, [number, number, number]>): Promise<OpticalMesh> => {
+    const moved = offsets && Object.keys(offsets).length ? `&offsets=${encodeURIComponent(JSON.stringify(offsets))}` : "";
+    const res = await fetch(`/api/revisions/${id}/optical-mesh?instances=${encodeURIComponent(instanceIds.join(","))}${moved}`);
     if (!res.ok) throw new ApiError(res.statusText, res.status);
     const buf = await res.arrayBuffer();
     const [nv, nt] = new Uint32Array(buf, 0, 2);
@@ -1141,7 +1146,7 @@ export const api = {
       headers: { "Content-Type": "text/plain" },
       body: await file.arrayBuffer(),
     }),
-  createSweep: (id: string, body: { name?: string; parameter: string; part: string; values: number[]; settings?: Partial<RunSettings> }) =>
+  createSweep: (id: string, body: { name?: string; parameter: string; part: string; axis?: string; values: number[]; settings?: Partial<RunSettings> }) =>
     post<{ sweepId: string; runs: RunMeta[] }>(`/api/revisions/${id}/sweeps`, body),
 
   // runs

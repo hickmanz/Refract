@@ -54,15 +54,69 @@ def name_matches(pattern: str, inst: dict) -> bool:
     return False
 
 
+MAX_OFFSET_MM = 1000.0
+
+
+def parse_offset(value) -> list[float]:
+    """A part offset ``[dx, dy, dz]`` in mm; raises ValueError for anything else."""
+    try:
+        v = [float(x) for x in value]
+    except (TypeError, ValueError):
+        raise ValueError("a part offset must be three numbers [x, y, z] in mm") from None
+    if len(v) != 3 or not all(math.isfinite(x) and abs(x) <= MAX_OFFSET_MM for x in v):
+        raise ValueError(f"a part offset must be three numbers within +/-{MAX_OFFSET_MM:g} mm")
+    return v
+
+
+def apply_part_offsets(opt: dict, opt_doc: dict, setup: dict) -> tuple[dict, dict]:
+    """The optical mesh with the part offsets of a setup applied: ``(opt, opt_doc)``, the inputs themselves when nothing moves.
+
+    The vertices of every moved instance are shifted and its (and the model's) bounding box follows. ``opt["_offsets"]`` keeps
+    ``{ordinal: vector}`` so that face references, which are stored in the design frame, can be compared (see faceref).
+    """
+    if "_offsets" in opt:  # already applied
+        return opt, opt_doc
+    rules = setup.get("parts") or []
+    if not any(r.get("offset") is not None for r in rules):
+        return opt, opt_doc
+    moves: dict[int, np.ndarray] = {}
+    for inst in opt_doc["instances"]:
+        off = np.asarray(resolve_part(inst, rules)["offset"], dtype=np.float64)
+        if np.any(off != 0.0):
+            moves[int(inst["ordinal"])] = off
+    if not moves:
+        return opt, opt_doc
+    verts = opt["verts"].copy()
+    insts = [dict(i) for i in opt_doc["instances"]]
+    for inst in insts:
+        off = moves.get(int(inst["ordinal"]))
+        if off is None:
+            continue
+        t0, tn = inst["triOffset"], inst["triCount"]
+        used = np.unique(opt["tris"][t0 : t0 + tn])  # the vertices of this instance (no vertex is shared between instances)
+        verts[used] += off.astype(verts.dtype)
+        inst["bbox"] = (np.asarray(inst["bbox"], dtype=np.float64) + off).tolist()
+    opt2 = {k: v for k, v in opt.items() if k != "_face_sigs"}
+    opt2["verts"] = verts
+    opt2["_offsets"] = moves
+    boxes = np.array([i["bbox"] for i in insts])
+    bbox = [boxes[:, 0].min(axis=0).tolist(), boxes[:, 1].max(axis=0).tolist()]
+    doc2 = {**opt_doc, "instances": insts, "bbox": bbox, "diagonal": float(np.linalg.norm(np.subtract(bbox[1], bbox[0]))) or 1.0}
+    return opt2, doc2
+
+
 def resolve_part(inst: dict, rules: list[dict]) -> dict:
     """Merge every matching part rule in order (later rules override earlier ones)."""
-    out = {"enabled": True, "material": None, "finish": DEFAULT_FINISH, "faces": {}, "face_sigs": {}}
+    out = {"enabled": True, "material": None, "finish": DEFAULT_FINISH, "faces": {}, "face_sigs": {}, "offset": [0.0, 0.0, 0.0]}
     for rule in rules:
         if not name_matches(rule.get("match", ""), inst):
             continue
         for key in ("enabled", "material", "finish"):
             if key in rule:
                 out[key] = rule[key]
+        off = rule.get("offset")
+        if off is not None:  # offsets of all matching rules add up
+            out["offset"] = [a + b for a, b in zip(out["offset"], parse_offset(off))]
         out["faces"].update({str(k): v for k, v in (rule.get("faces") or {}).items()})
         out["face_sigs"].update({str(k): v for k, v in (rule.get("face_sigs") or {}).items()})
     return out
@@ -447,6 +501,11 @@ def build_scene(opt: dict[str, np.ndarray], opt_doc: dict, setup: dict, library:
         tri_fin_full[t0 : t0 + tn] = fins
     if not bodies:
         raise ValueError("No part is enabled in the setup")
+    moved = [(inst, resolve_part(inst, rules)["offset"]) for inst in insts if inst["ordinal"] in instance_to_body]
+    moved = [(inst, off) for inst, off in moved if any(off)]
+    if moved:
+        if any((led.get("placement") or {}).get("type") == "frame" and led.get("enabled", True) is not False for led in setup.get("leds", [])):
+            warnings.append("Some LEDs are placed at fixed coordinates and do not move with the parts; only LEDs placed on a part face follow it.")
 
     tri_opt_index = np.nonzero(keep_tri)[0]
     V = opt["verts"].astype(np.float64)

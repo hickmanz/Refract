@@ -143,7 +143,7 @@
         </section>
       </div>
 
-      <AngularPanel :items="angularItems" :title="isRcv ? 'Reflected light by direction' : 'Light by direction'" show3d />
+      <AngularPanel :receiver="isRcv" :items="angularItems" :title="isRcv ? 'Reflected light by direction' : 'Light by direction'" show3d />
 
       <!-- per LED -->
       <section class="res-card">

@@ -8,6 +8,11 @@ Supported parameters (all act on the material of one transparent part):
 * ``tio2_wt_pct``      TiO2 filler loading in weight percent (Mie model; a clear material becomes PC + TiO2)
 * ``diameter_um``      TiO2 particle diameter in micrometres (Mie model)
 * ``mus``              grey scattering coefficient in 1/mm (keeps the anisotropy of the material, or 0.6)
+
+and one that acts on the geometry:
+
+* ``offset_mm``        shift of the part(s) matching the pattern by this many mm along ``axis`` (x, y or z), on top of any
+                       offset the setup already has. The pattern may match several parts, which then move together.
 """
 
 from __future__ import annotations
@@ -15,14 +20,16 @@ from __future__ import annotations
 import copy
 import re
 
-from .engine.scene import name_matches, resolve_part
+from .engine.scene import MAX_OFFSET_MM, name_matches, resolve_part
 from .materials import mie
 
 PARAMETERS = {
     "tio2_wt_pct": {"label": "TiO2 loading", "unit": "wt %", "min": 0.0, "max": 60.0},
     "diameter_um": {"label": "TiO2 particle diameter", "unit": "um", "min": 0.05, "max": 5.0},
     "mus": {"label": "Scattering coefficient", "unit": "1/mm", "min": 0.0, "max": 500.0},
+    "offset_mm": {"label": "Part offset", "unit": "mm", "min": -MAX_OFFSET_MM, "max": MAX_OFFSET_MM},
 }
+AXES = {"x": 0, "y": 1, "z": 2}
 MAX_VALUES = 24
 
 
@@ -51,6 +58,21 @@ def build_variants(setup: dict, library: dict, instances: list[dict], spec: dict
 
     rules = setup.get("parts", [])
     matched = [i for i in instances if name_matches(pattern, i)]
+    if param == "offset_mm":
+        axis = str(spec.get("axis") or "").lower()
+        if axis not in AXES:
+            raise ValueError("choose the axis (x, y or z) to move the part along")
+        if not matched:
+            raise ValueError(f"the part pattern {pattern!r} matches no part")
+        out = []
+        for v in values:
+            vec = [0.0, 0.0, 0.0]
+            vec[AXES[axis]] = v
+            label = f"{info['label']} {axis.upper()} {_fmt(v)} {info['unit']}"
+            setup2 = copy.deepcopy(setup)
+            setup2["parts"] = list(setup2.get("parts", [])) + [{"match": pattern, "offset": vec}]
+            out.append({"value": v, "label": label, "setup": setup2, "library": library})
+        return out
     if len(matched) != 1:
         raise ValueError(f"the part pattern {pattern!r} matches {len(matched)} parts (it must match exactly one)")
     inst = matched[0]

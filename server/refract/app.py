@@ -524,14 +524,19 @@ def get_parts(rid: str) -> dict:
 
 
 @app.get("/api/revisions/{rid}/optical-mesh")
-def get_optical_mesh(rid: str, instances: str) -> Response:
+def get_optical_mesh(rid: str, instances: str, offsets: str = "") -> Response:
     """The ray-traced triangles of some parts (comma-separated instance ids), for drawing the optical mesh.
 
     Little-endian binary: uint32 nverts, uint32 ntris, float32 positions (nverts x 3, world mm), uint32 indices
     (ntris x 3), float32 facet angle per triangle (largest angle in degrees between the flat triangle normal and the
     smoothed normals at its corners: how much the faceting departs from the CAD surface).
+    ``offsets`` (optional JSON ``{instanceId: [dx, dy, dz]}``, mm) draws moved parts at their setup offset.
     """
+    import json
+
     import numpy as np
+
+    from .engine.scene import parse_offset
 
     from .optical_mesh import facet_angles_deg, load_optical
 
@@ -543,6 +548,10 @@ def get_optical_mesh(rid: str, instances: str) -> Response:
     insts = [i for i in doc["instances"] if i["id"] in wanted]
     if not insts:
         raise HTTPException(404, "None of these parts is in the optical mesh")
+    try:
+        moves = {k: np.asarray(parse_offset(v), dtype=np.float32) for k, v in (json.loads(offsets) if offsets else {}).items()}
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(400, "offsets must be a JSON object {instanceId: [x, y, z]} in mm")
     opt = load_optical(store.rev_dir(rid) / "optical.npz")
     pos_l, idx_l, ang_l = [], [], []
     base = 0
@@ -551,6 +560,8 @@ def get_optical_mesh(rid: str, instances: str) -> Response:
         t0, nt = inst["triOffset"], inst["triCount"]
         tris = opt["tris"][t0 : t0 + nt].astype(np.int64) - v0
         verts = opt["verts"][v0 : v0 + nv]
+        if inst["id"] in moves:
+            verts = verts + moves[inst["id"]]
         pos_l.append(verts.astype("<f4"))
         idx_l.append((tris + base).astype("<u4"))
         ang_l.append(facet_angles_deg(verts, opt["normals"][v0 : v0 + nv], tris).astype("<f4"))
@@ -728,7 +739,7 @@ def _preflight(rid: str, setup: dict, library: dict) -> dict:
     import numpy as np
 
     from .engine import sources, spectral
-    from .engine.scene import build_scene
+    from .engine.scene import apply_part_offsets, build_scene
     from .optical_mesh import load_optical
 
     mdir = store.rev_dir(rid)
@@ -737,6 +748,7 @@ def _preflight(rid: str, setup: dict, library: dict) -> dict:
         raise HTTPException(409, "The revision is not imported yet")
     try:
         opt = load_optical(mdir / "optical.npz")
+        opt, doc = apply_part_offsets(opt, doc, setup)
         scene = build_scene(opt, doc, setup, library, build_rays=False)
         srcs = sources.build_channel_sources(setup, doc, scene, opt, library)
     except (ValueError, KeyError) as exc:
@@ -914,6 +926,7 @@ class SweepBody(BaseModel):
     parameter: str
     part: str
     values: list[float]
+    axis: str | None = None  # offset_mm: "x", "y" or "z"
 
 
 @app.post("/api/revisions/{rid}/sweeps")
@@ -943,7 +956,7 @@ def create_sweep(rid: str, body: SweepBody) -> dict:
     info = sweep_mod.PARAMETERS[body.parameter]
     runs = []
     for k, v in enumerate(variants):
-        extra = {"sweep": {"id": sweep_id, "name": label, "parameter": body.parameter, "label": info["label"], "unit": info["unit"], "value": v["value"], "index": k, "part": body.part}}
+        extra = {"sweep": {"id": sweep_id, "name": label, "parameter": body.parameter, "label": info["label"], "unit": info["unit"], "value": v["value"], "index": k, "part": body.part, "axis": body.axis}}
         runs.append(_run_payload(_launch_run(rid, meta, v["setup"], v["library"], settings, f"{label}: {v['label']}", extra)))
     return {"sweepId": sweep_id, "runs": runs}
 
@@ -987,7 +1000,7 @@ def start_live(rid: str, body: LiveBody) -> dict:
     doc = store.read_json(store.rev_dir(rid) / "optical.json")
     try:
         for ov in body.overrides:
-            spec = {"parameter": ov.get("parameter"), "part": ov.get("part"), "values": [ov.get("value")]}
+            spec = {"parameter": ov.get("parameter"), "part": ov.get("part"), "axis": ov.get("axis"), "values": [ov.get("value")]}
             v = sweep_mod.build_variants(setup, library, doc["instances"], spec, min_values=1)[0]
             setup, library = v["setup"], v["library"]
     except (ValueError, TypeError) as exc:
@@ -1516,7 +1529,7 @@ def _replay_scene(runid: str, run: dict):
     """Scene and channel sources of a run, rebuilt from its stored setup (the rays of the run are traced again on it)."""
     from . import library as lib
     from .engine import sources
-    from .engine.scene import build_scene
+    from .engine.scene import apply_part_offsets, build_scene
     from .optical_mesh import load_optical
 
     with _ANALYSIS_LOCK:
@@ -1530,6 +1543,7 @@ def _replay_scene(runid: str, run: dict):
         mdir = store.rev_dir(rid)
         opt = load_optical(mdir / "optical.npz")
         opt_doc = store.read_json(mdir / "optical.json")
+        opt, opt_doc = apply_part_offsets(opt, opt_doc, setup)
         scene = build_scene(opt, opt_doc, setup, library)
         srcs = {s.key: s for s in sources.build_channel_sources(setup, opt_doc, scene, opt, library)}
         if len(_REPLAY_CACHE) >= 2:

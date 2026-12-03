@@ -209,12 +209,16 @@ class RunAnalysis:
         with self._lock:
             if "geometry" in self._cache:
                 return self._cache["geometry"]
+        from .engine.scene import apply_part_offsets
         from .optical_mesh import face_info, load_optical
 
         out: list[dict | None] = [None] * self.ng
         try:
             insts = self._inst_docs()
             opt = load_optical(store.rev_dir(self.rid) / "optical.npz")
+            setup = store.read_json(store.run_dir(self.rid, self.runid) / "setup.json") or {}
+            opt, moved = apply_part_offsets(opt, {"instances": list(insts.values())}, setup)  # the parts as they were in this run
+            insts = {i["id"]: i for i in moved["instances"]}
         except Exception:  # noqa: BLE001 - the revision may be gone; geometry is only a convenience
             insts, opt = {}, {}
         for g, gd in enumerate(self.groups):

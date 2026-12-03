@@ -14,7 +14,8 @@
       </span>
       <label v-if="tab === 'intensity'" class="ang-check"><input v-model="relative" type="checkbox" /> relative to each curve's peak</label>
     </div>
-    <p v-if="!hasPlanes && tab !== 'cumulative'" class="muted small">This run was simulated before directions were recorded around the normal. Run it again to cut the beam by plane; the average around the normal is shown.</p>
+    <p v-if="!hasPlanes && receiver" class="muted small">This is a receiver: it measures the light arriving on it, so it has no beam of its own to cut. Pick the exit surface (the window) at the top of the results for its beam directions.</p>
+    <p v-else-if="!hasPlanes && tab !== 'cumulative'" class="muted small">This run was simulated before directions were recorded around the normal. Run it again to cut the beam by plane; the average around the normal is shown.</p>
 
     <!-- intensity by angle -->
     <LineChart v-if="tab === 'intensity'" :series="intensitySeries" x-label="angle from the surface normal (degrees)" :y-label="relative ? 'relative' : 'cd'" :y-min="0" />
@@ -58,16 +59,9 @@
     <p v-if="beamLines.length" class="muted small"><template v-for="b in beamLines" :key="b.key"><b :style="{ color: b.color }">{{ b.label }}</b>: the average direction of the light is {{ b.polar.toFixed(1) }}° from the normal<template v-if="b.polar > 1"> toward {{ b.az.toFixed(0) }}°</template>. </template></p>
 
     <!-- the 3D view -->
-    <div v-if="show3d && hasPlanes" class="ang-opts">
-      <span class="muted">In the 3D view:</span>
-      <label title="Draw the cuts you picked as fans on the model"><input v-model="view.show3dPlanes" type="checkbox" /> cut planes</label>
-      <label title="Draw cones round the surface normal"><input v-model="view.showCones" type="checkbox" /> angle cones</label>
-      <label title="Draw an arrow along the average direction of the light"><input v-model="view.showBeam" type="checkbox" /> beam direction</label>
-      <label title="Draw the light that falls on flat planes in front of the exit"><input v-model="view.showPlaneMaps" type="checkbox" /> light on planes</label>
-    </div>
-    <div v-if="show3d && hasPlanes && (view.showCones || view.showPlaneMaps)" class="ang-opts">
-      <label v-if="view.showCones">cone angles (°) <input type="text" :value="view.coneAngles.join(', ')" @change="setCones(($event.target as HTMLInputElement).value)" /></label>
-      <label v-if="view.showPlaneMaps">plane distances (mm) <input type="text" :value="view.planeDistances.join(', ')" @change="setDistances(($event.target as HTMLInputElement).value)" /></label>
+    <div v-if="show3d && hasPlanes" class="ang-3d">
+      <span class="muted">In the 3D view (also under Analysis in the viewer):</span>
+      <AngleViewControls />
     </div>
 
     <!-- light on planes (the same maps as in the 3D view) -->
@@ -91,6 +85,7 @@
 import PopOut from "./PopOut.vue";
 import { computed, ref } from "vue";
 import HeatMap from "./HeatMap.vue";
+import AngleViewControls from "./AngleViewControls.vue";
 import LineChart, { type Series } from "./LineChart.vue";
 import { fmtNum, fmtPct } from "../utils/colormap";
 import { cumulativeFlux, fluxAimedAt, intensityAverage, intensityPlane, planeLux, planeSizeMm, targetSpanAlongPlane, type AngularData } from "../utils/angular";
@@ -102,7 +97,7 @@ export interface AngularItem {
   color: string;
   angular: AngularData;
 }
-const props = withDefaults(defineProps<{ items: AngularItem[]; title?: string; show3d?: boolean }>(), { title: "Light by direction", show3d: false });
+const props = withDefaults(defineProps<{ items: AngularItem[]; title?: string; show3d?: boolean; receiver?: boolean }>(), { title: "Light by direction", show3d: false, receiver: false });
 
 const view = useAngularView();
 const PLANES = [0, 45, 90, 135];

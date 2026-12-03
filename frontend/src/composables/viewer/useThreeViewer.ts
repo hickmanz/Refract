@@ -354,8 +354,10 @@ export function useThreeViewer(
   // O(1) lookup: cadreview_instanceId → Object3D.
   // Rebuilt on model load, cleared on unload.
   const instanceIdMap = new Map<string, THREE.Object3D>();
+  const appliedOffsets = new Map<THREE.Object3D, THREE.Vector3>(); // see setPartOffsets
   const rebuildInstanceIdMap = () => {
     instanceIdMap.clear();
+    appliedOffsets.clear(); // a new model starts at its original positions
     if (!loadedModel.value) return;
     loadedModel.value.traverse((child) => {
       const iid = child.userData?.cadreview_instanceId;
@@ -2893,6 +2895,44 @@ export function useThreeViewer(
     return instanceIdMap.get(instanceId) ?? null;
   };
 
+  // Setup part offsets: the shift (mm, model frame) applied to every moved part. The delta that is currently in a node's local
+  // position is remembered so that changing or removing an offset undoes exactly that, whatever else moved the node meanwhile.
+  const _offV4 = new THREE.Vector4();
+  const _offInv = new THREE.Matrix4();
+
+  /** Show the parts at their setup offsets: `{ instanceId: [dx, dy, dz] }` in mm; parts that are not listed return to their original place. */
+  const setPartOffsets = (offsets: Record<string, [number, number, number]>) => {
+    if (!loadedModel.value) return;
+    const wanted = new Map<THREE.Object3D, [number, number, number]>();
+    for (const [id, o] of Object.entries(offsets)) {
+      const node = instanceIdMap.get(id);
+      if (node && (o[0] || o[1] || o[2])) wanted.set(node, o);
+    }
+    let changed = false;
+    const nodes = new Set<THREE.Object3D>([...appliedOffsets.keys(), ...wanted.keys()]);
+    for (const node of nodes) {
+      const o = wanted.get(node) ?? [0, 0, 0];
+      // the offset is in the model frame; the node's position is in its parent's frame (an assembly may be rotated or scaled)
+      node.parent?.updateWorldMatrix(true, false);
+      _offInv.copy(node.parent?.matrixWorld ?? new THREE.Matrix4()).invert();
+      _offV4.set(o[0], o[1], o[2], 0).applyMatrix4(_offInv);
+      const local = new THREE.Vector3(_offV4.x, _offV4.y, _offV4.z);
+      const prev = appliedOffsets.get(node) ?? new THREE.Vector3();
+      if (prev.distanceToSquared(local) < 1e-18) continue;
+      node.position.sub(prev).add(local);
+      node.updateMatrixWorld(true);
+      if (local.lengthSq() === 0) appliedOffsets.delete(node);
+      else appliedOffsets.set(node, local);
+      changed = true;
+    }
+    if (!changed) return;
+    try {
+      sectionPlanes.refreshAllCaps();
+    } catch {
+      /* no section planes on yet */
+    }
+  };
+
   /**
    * Walk the loaded model and collect stable instance IDs where all
    * descendant meshes are hidden.
@@ -3277,6 +3317,7 @@ export function useThreeViewer(
     reapplyDrawMode: appearance.reapplyDrawMode,
     onExplodeChange: explodeView.onExplodeChange,
     getExplodeMagnitude: explodeView.getExplodeMagnitude,
+    setPartOffsets,
 
     // Selection functions
     getSelectedNodeIds: partSelection.getSelectedNodeIds,

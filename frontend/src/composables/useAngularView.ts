@@ -3,6 +3,8 @@
 import { reactive } from "vue";
 
 export const angularView = reactive({
+  /** The exit the 3D angle views are drawn for (null: the one on the map, else the first that has beam directions). */
+  detectorId: null as string | null,
   /** Azimuths (deg from the exit's U axis) of the cuts through the beam that are shown in the polar plot / intensity chart. */
   planes: [0, 90] as number[],
   /** Draw those cuts as fans on the model. */

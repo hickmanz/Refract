@@ -25,6 +25,16 @@
           <span v-else-if="isVolume(row.eff.material)" class="chip glass">transparent</span>
           <span v-if="row.warn" class="warn-dot" :title="row.warn"><AlertTriangle :size="14" /></span>
           <button
+            v-if="row.eff.enabled"
+            class="icon-btn move-btn"
+            :class="{ on: moveOpen(row) }"
+            :disabled="isMoved(row.eff.offset)"
+            :title="isMoved(row.eff.offset) ? 'This part is moved (use the reset button to put it back)' : moveOpen(row) ? 'Hide the move fields' : 'Move this part by a set number of mm'"
+            @click.stop="toggleMove(row.inst)"
+          >
+            <Move :size="14" />
+          </button>
+          <button
             class="icon-btn mesh-btn"
             :class="{ on: meshOn(row.inst) }"
             :title="meshTitle(row.inst)"
@@ -52,6 +62,20 @@
               <option v-for="f in finishFor(row.eff.material)" :key="f.id" :value="f.id">{{ f.name }}</option>
             </select>
           </label>
+          <div v-if="moveOpen(row)" class="mini move-row" title="Shift this part in the model frame, in mm. The simulation and the 3D view use the moved position.">
+            <span>Move (mm)</span>
+            <div class="move-inputs">
+              <label v-for="(axis, k) in AXES" :key="axis"
+                ><em>{{ axis }}</em
+                ><input
+                  type="number"
+                  step="any"
+                  :value="row.eff.offset[k]"
+                  @change="setOffset(row.inst, k, ($event.target as HTMLInputElement).value)"
+              /></label>
+              <button class="icon-btn" title="Back to the original position" :disabled="!isMoved(row.eff.offset)" @click="resetOffset(row.inst)"><RotateCcw :size="13" /></button>
+            </div>
+          </div>
         </div>
 
         <div v-if="ws.selectedPart.value === row.inst.id && row.eff.enabled" class="overrides" @click.stop>
@@ -99,8 +123,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from "vue";
-import { AlertTriangle, Eye, EyeOff, Grid3x3, RotateCcw, X } from "lucide-vue-next";
+import { computed, ref, watch } from "vue";
+import { AlertTriangle, Eye, EyeOff, Grid3x3, Move, RotateCcw, X } from "lucide-vue-next";
 import type { FinishDoc, PartDoc, Setup } from "../api";
 import { useWorkspace } from "../composables/useWorkspace";
 import CheckWarnings from "./CheckWarnings.vue";
@@ -187,6 +211,40 @@ function setMaterial(inst: PartDoc, id: string) {
     const fin = ws.library.value?.finishes[resolvePart(inst, ws.setup.value?.parts ?? []).finish];
     if (id && !isTexture(fin)) r.finish = isSurfaceMaterial(ws.library.value?.materials[id]) ? "as_material" : "polished";
     if (!id && isTexture(fin)) r.finish = "black";
+  });
+}
+const AXES = ["X", "Y", "Z"];
+/** Parts whose move fields were opened with the button; a part that is moved always shows them. */
+const moveExpanded = ref(new Set<string>());
+function moveOpen(row: { inst: PartDoc; eff: { offset: number[] } }) {
+  return isMoved(row.eff.offset) || moveExpanded.value.has(row.inst.id);
+}
+function toggleMove(inst: PartDoc) {
+  const s = new Set(moveExpanded.value);
+  if (!s.delete(inst.id)) s.add(inst.id);
+  moveExpanded.value = s;
+}
+const MAX_OFFSET = 1000;
+function isMoved(o: number[]) {
+  return o.some((v) => v !== 0);
+}
+/** Set one axis of the part's offset to `text` mm (the rule keeps what other matching rules, e.g. a pattern for several parts, do not already supply). */
+function setOffset(inst: PartDoc, axis: number, text: string) {
+  const v = Number(text);
+  if (!Number.isFinite(v)) return;
+  const want = Math.max(-MAX_OFFSET, Math.min(MAX_OFFSET, v));
+  const total = resolvePart(inst, ws.setup.value?.parts ?? []).offset;
+  edit(inst, (r) => {
+    const own = r.offset ?? [0, 0, 0];
+    const next: [number, number, number] = [own[0], own[1], own[2]];
+    next[axis] = want - (total[axis] - own[axis]);
+    if (next.every((x) => x === 0)) delete r.offset;
+    else r.offset = next;
+  });
+}
+function resetOffset(inst: PartDoc) {
+  edit(inst, (r) => {
+    delete r.offset;
   });
 }
 function setFinish(inst: PartDoc, id: string) {
