@@ -64,6 +64,25 @@
       <p v-if="av.layers.map === 'rays' && noExitRays" class="muted small">These rays never reach the exit surface, so there is nothing to show. Pick “reach the exit” (or any) under Ray options.</p>
     </section>
 
+    <!-- ───────── value markers ───────── -->
+    <section class="layer">
+      <h4 class="dock-h"><MapPin :size="14" /> Markers</h4>
+      <label class="switch" title="While this is on, a click on the map in the 3D view leaves a dot with the value under it. Click a dot to take it away.">
+        <input v-model="av.markerTool.value" type="checkbox" :disabled="av.layers.map === 'off'" /> Click the map to mark a value
+      </label>
+      <p v-if="av.markerTool.value" class="muted small">Click the map on the model to put a dot with its value there; click a dot to remove it.</p>
+      <ul v-if="markerRows.length" class="marker-list">
+        <li v-for="m in markerRows" :key="m.id">
+          <span class="marker-n">{{ m.n }}</span>
+          <span class="marker-text">{{ m.text }}</span>
+          <button class="icon-btn" title="Remove this marker" @click="av.removeMarker(m.id)"><X :size="13" /></button>
+        </li>
+      </ul>
+      <div v-if="markerRows.length" class="dock-row">
+        <button class="btn small" @click="av.clearMarkers()"><X :size="14" /> Clear markers</button>
+      </div>
+    </section>
+
     <!-- ───────── surfaces ───────── -->
     <section class="layer">
       <h4 class="dock-h"><Layers :size="14" /> Surfaces</h4>
@@ -294,7 +313,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { AlertTriangle, BarChart3, ChevronDown, ChevronUp, Info, Layers, Map, MousePointerClick, RotateCcw, ScanSearch, Waypoints, X } from "lucide-vue-next";
+import { AlertTriangle, BarChart3, ChevronDown, ChevronUp, Info, Layers, Map, MapPin, MousePointerClick, RotateCcw, ScanSearch, Waypoints, X } from "lucide-vue-next";
 import type { FaceReport, FlowItem, RaysFilter, RunMeta } from "../api";
 import { EVENTS, LED_PALETTE, injectAnalysisView, type AnalysisCtx } from "../composables/useAnalysisView";
 import { useWorkspace } from "../composables/useWorkspace";
@@ -304,7 +323,7 @@ import { fmtAgo } from "../utils/format";
 import BarList from "./BarList.vue";
 import FootprintMap from "./analysis/FootprintMap.vue";
 
-defineProps<{ ctx: AnalysisCtx | null; hasRun: boolean; runId: string | null; runs: RunMeta[] }>();
+defineProps<{ ctx: AnalysisCtx | null; hasRun: boolean; runId: string | null; runs: RunMeta[]; markerRows: { id: number; n: number; text: string }[] }>();
 const collapsed = ref(false);
 const emit = defineEmits<{ close: []; "open-results": []; "pick-run": [runId: string] }>();
 function runLabel(r: RunMeta): string {
@@ -396,6 +415,10 @@ const densityText = computed(() => {
 .grad { flex: 1; height: 8px; border-radius: 4px; border: 1px solid var(--neutral-4); display: inline-block; }
 .hit-legend { display: flex; flex-direction: column; gap: 4px; }
 .switch.disabled { opacity: 0.5; }
+.marker-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 0.8rem; }
+.marker-list li { display: flex; align-items: center; gap: 6px; }
+.marker-n { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: var(--neutral-12); color: var(--neutral-1); font-size: 0.7rem; font-weight: 700; flex: none; }
+.marker-text { flex: 1; font-variant-numeric: tabular-nums; }
 .spot-chip { display: inline-flex; align-items: center; gap: 5px; }
 .spot-chip i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 </style>

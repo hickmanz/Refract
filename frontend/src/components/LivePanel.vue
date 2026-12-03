@@ -120,6 +120,7 @@
             <select v-model="view.exposureMode" :title="EXPOSURE_MODES.find((m) => m.id === view.exposureMode)?.hint">
               <option v-for="m in EXPOSURE_MODES" :key="m.id" :value="m.id">{{ m.label }}</option>
             </select>
+            <ExposureModeHelp :model-value="view.exposureMode" />
           </label>
           <p class="muted small">{{ EXPOSURE_MODES.find((m) => m.id === view.exposureMode)?.hint }}</p>
           <div class="slider-row">
@@ -171,6 +172,7 @@ import { fmtPct } from "../utils/colormap";
 import { EXPOSURE_MODES, ROOM_LUX_PRESETS, ROOM_LUX_STEPS, fmtLum, fmtLux, luxFromPos, posFromLux, type ExposureMode } from "../utils/roomLux";
 import type { LiveLuminance } from "../api";
 import NoiseBadge from "./NoiseBadge.vue";
+import ExposureModeHelp from "./ExposureModeHelp.vue";
 
 export interface PhotorealView {
   on: boolean;

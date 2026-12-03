@@ -7,6 +7,7 @@ import type { FaceHighlight } from "./useSetupScene";
 
 export type PickMode =
   | { kind: "led"; ledId: string }
+  | { kind: "ledOrient"; ledId: string } // a side face of the LED body that sets the direction of the LED's +X
   | { kind: "detector"; detectorId: string }
   | { kind: "override"; instanceId: string; finish: string }
   | { kind: "part" }
@@ -53,6 +54,7 @@ export function createWorkspace(rid: Ref<string>) {
   const overrideFinish = ref("mirror"); // finish applied to faces picked as overrides
   const showGroups = ref(false); // paint the analysis groups on the model (set while the Groups tab is open)
   const focusGroup = ref<string | null>(null); // the group highlighted more strongly
+  const ledHighlight = ref<string | null>(null); // the LED (id) whose marker is drawn bigger (hovered or edited in the LEDs tab)
   const runOrientationStale = ref(false); // the opened run's exit map is flipped compared with the current setup (set by the page)
 
   const parts = computed<PartDoc[]>(() => partsDoc.value?.instances ?? []);
@@ -320,6 +322,7 @@ export function createWorkspace(rid: Ref<string>) {
     shownParts,
     showGroups,
     focusGroup,
+    ledHighlight,
     runOrientationStale,
     suggestNotes,
     newLedModel,

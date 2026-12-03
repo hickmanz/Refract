@@ -121,15 +121,37 @@ _M_XYZ_TO_SRGB = np.array(
 )
 
 
-def xyz_to_srgb(xyz: np.ndarray, white_y: float | None = None) -> np.ndarray:
-    """XYZ -> display sRGB in 0..1. ``white_y`` scales so that this luminance maps to 1 (exposure)."""
+_M_BRADFORD = np.array([[0.8951, 0.2664, -0.1614], [-0.7502, 1.7135, 0.0367], [0.0389, -0.0685, 1.0296]])
+_D65_XYZ = np.array([0.95047, 1.0, 1.08883])
+
+
+def bradford_adapt(xyz: np.ndarray, src_white: np.ndarray, dst_white: np.ndarray = _D65_XYZ) -> np.ndarray:
+    """Bradford chromatic adaptation of XYZ values so that ``src_white`` maps to ``dst_white`` (default D65, the sRGB white)."""
+    src = np.asarray(src_white, dtype=np.float64)
+    if not np.all(np.isfinite(src)) or src[1] <= 0:
+        return np.asarray(xyz, dtype=np.float64)
+    src = src / src[1]
+    gain = (_M_BRADFORD @ np.asarray(dst_white, float)) / (_M_BRADFORD @ src)
+    m = np.linalg.inv(_M_BRADFORD) @ np.diag(gain) @ _M_BRADFORD
+    return np.asarray(xyz, dtype=np.float64) @ m.T
+
+
+def xyz_to_srgb(xyz: np.ndarray, white_y: float | None = None, adapt_white: np.ndarray | None = None) -> np.ndarray:
+    """XYZ -> display sRGB in 0..1. ``white_y`` scales so that this luminance maps to 1 (exposure).
+
+    ``adapt_white`` (an XYZ white, e.g. the mean colour of the light) is mapped to the sRGB white by a Bradford adaptation, like the eye
+    adapting to the picture, so a warm or cool white is not shown tinted. Highlights then keep their hue instead of clipping per channel."""
     xyz = np.asarray(xyz, dtype=np.float64)
+    if adapt_white is not None:
+        xyz = bradford_adapt(xyz, adapt_white)
     if white_y:
         xyz = xyz / white_y
     lin = xyz @ _M_XYZ_TO_SRGB.T
     # desaturate negative components instead of clipping hard, then clip highlights
     mn = np.minimum(lin.min(axis=-1, keepdims=True), 0.0)
     lin = lin - mn
+    if adapt_white is not None:
+        lin = lin / np.maximum(lin.max(axis=-1, keepdims=True), 1.0)
     lin = np.clip(lin, 0.0, 1.0)
     return np.where(lin <= 0.0031308, 12.92 * lin, 1.055 * np.power(lin, 1 / 2.4) - 0.055)
 

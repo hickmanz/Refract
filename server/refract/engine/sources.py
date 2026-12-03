@@ -77,7 +77,10 @@ def validate_led(doc: dict) -> None:
         pattern_cdf(pattern_intensity(ch.get("pattern")))
         src = ch.get("source")
         if src and src.get("type") == "rays":
-            _ray_weights(rayfile.load(src.get("file")))
+            rayfile.weights_cdf(src.get("file"))
+            shift = src.get("shift")
+            if shift is not None and (len(shift) != 2 or not all(np.isfinite(float(v)) for v in shift)):
+                raise ValueError(f"channel {cid}: the ray set shift must be two numbers (x, y in mm)")
 
 
 def _ray_weights(rays: np.ndarray) -> np.ndarray:
@@ -117,6 +120,8 @@ class ChannelSource:
     origin: np.ndarray = field(default_factory=lambda: np.zeros(3))
     rays: np.ndarray | None = None  # measured ray set (N x 8) when the channel has one
     rays_cdf: np.ndarray | None = None
+    shift: tuple[float, float] = (0.0, 0.0)  # mm, taken off the ray x / y (recentres a ray set on its package)
+    base_origin: np.ndarray | None = None  # the centre of the emitting face (``origin`` plus the placement nudge)
 
 
 def _frame(axis: np.ndarray, up: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
@@ -126,6 +131,62 @@ def _frame(axis: np.ndarray, up: np.ndarray | None = None) -> tuple[np.ndarray, 
     ex /= np.linalg.norm(ex)
     ey = np.cross(axis, ex)
     return ex, ey
+
+
+def _frame_x(axis: np.ndarray, xdir: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    """Right-handed frame (ex, ey) in the plane normal to ``axis`` with ex along ``xdir`` (None when xdir is along the axis)."""
+    ex = xdir - float(np.dot(xdir, axis)) * axis
+    n = float(np.linalg.norm(ex))
+    if n < 1e-6:
+        return None
+    ex = ex / n
+    return ex, np.cross(axis, ex)
+
+
+_PREFER = np.array([0.5774, 0.5, 0.6446])  # picks one of several equal directions the same way every time
+
+
+def _face_x_direction(verts: np.ndarray, tris: np.ndarray, area: np.ndarray, axis: np.ndarray) -> np.ndarray | None:
+    """A direction in the plane of an emitting face to use as the LED's +X when nothing was picked: the long side of an
+    elongated face, else the side direction of a rectangular outline (one of four, so rotations come in 90 degree steps).
+    None for a face without such a direction (a round one)."""
+    ex0, ey0 = _frame(axis, None)
+    pts = verts[tris].reshape(-1, 3)
+    # the second moment of the face area itself (exact for triangles, so it does not depend on how the face was cut)
+    q = np.stack([verts[tris] @ ex0, verts[tris] @ ey0], axis=-1)  # (m, 3, 2)
+    g = q.mean(axis=1)
+    mu = (g * area[:, None]).sum(axis=0) / area.sum()
+    own = np.einsum("m,mik,mil->kl", area / 12.0, q - g[:, None, :], q - g[:, None, :])
+    off = np.einsum("m,mk,ml->kl", area, g - mu, g - mu)
+    cov = (own + off) / area.sum()
+    ev, evec = np.linalg.eigh(cov)
+    if ev[1] > 1e-12 and np.sqrt(ev[1] / max(ev[0], 1e-12)) >= 1.1:
+        c = evec[0, 1] * ex0 + evec[1, 1] * ey0
+        return c if float(c @ _PREFER) >= 0 else -c
+    # outline edges (the edges that belong to one triangle only), welded by position
+    scale = max(float(np.ptp(pts, axis=0).max()), 1e-9)
+    keys = np.round((pts - pts.min(axis=0)) / scale * 1e6).astype(np.int64)
+    _, inv = np.unique(keys, axis=0, return_inverse=True)
+    inv = np.asarray(inv).reshape(-1)
+    pos = np.zeros((int(inv.max()) + 1, 3))
+    pos[inv] = pts
+    t = inv.reshape(-1, 3)
+    edges = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), axis=1)
+    uniq, counts = np.unique(edges, axis=0, return_counts=True)
+    bnd = uniq[counts == 1]
+    if len(bnd) < 3:
+        return None
+    d = pos[bnd[:, 1]] - pos[bnd[:, 0]]
+    da, db = d @ ex0, d @ ey0
+    ln = np.hypot(da, db)
+    if ln.sum() <= 1e-12:
+        return None
+    z4 = (ln * np.exp(4j * np.arctan2(db, da))).sum() / ln.sum()
+    if abs(z4) < 0.5:
+        return None
+    th = np.angle(z4) / 4.0
+    cands = [np.cos(th + k * np.pi / 2) * ex0 + np.sin(th + k * np.pi / 2) * ey0 for k in range(4)]
+    return max(cands, key=lambda c: float(c @ _PREFER))
 
 
 def led_placements(setup: dict, opt_doc: dict, scene: Scene, opt: dict[str, np.ndarray], library: dict) -> list[dict]:
@@ -156,6 +217,17 @@ def led_placements(setup: dict, opt_doc: dict, scene: Scene, opt: dict[str, np.n
                 raise ValueError(f"LED {led.get('name', led.get('id'))!r}: face {place.get('face')} does not exist on {inst['path']}")
             entry["inst"], entry["tris"] = inst, sel
             scene.resolved.setdefault("leds", {})[str(led.get("id", led.get("name")))] = {"instance": inst["id"], "face": int(fidx)}
+            ref = place.get("orient_ref")
+            if ref and ref.get("part"):  # a side face of the LED body: its outward normal is the LED's +X
+                rm = [i for i in insts if name_matches(ref.get("part", ""), i)]
+                label = faceref.led_label(led)
+                rf = None
+                if len(rm) == 1:
+                    rf = faceref.resolve_face(opt, rm[0], ref.get("face"), ref.get("sig"), scene.diag, f"{label} (orientation face)", scene.warnings)
+                if rf is None:
+                    scene.warnings.append(f"{label}: the face that sets its orientation was not found; the LED's X direction is taken from its emitting face instead.")
+                else:
+                    entry["ref_normal"] = np.asarray(faceref.instance_face_sigs(opt, rm[0])[rf]["normal"], dtype=np.float64)
         elif place["type"] == "frame":
             entry["frame"] = place
         else:
@@ -181,6 +253,7 @@ def build_channel_sources(setup: dict, opt_doc: dict, scene: Scene, opt: dict[st
             raise ValueError(f"duplicate LED id {lid!r}")
         ids.add(lid)
         flip = bool(led.get("placement", {}).get("flip", False))
+        has_rays = any((c.get("source") or {}).get("type") == "rays" for c in model["channels"])
         mode = 0
         dummy3 = np.zeros((1, 3))
         tri_v0 = tri_e1 = tri_e2 = dummy3
@@ -196,7 +269,11 @@ def build_channel_sources(setup: dict, opt_doc: dict, scene: Scene, opt: dict[st
             axis /= np.linalg.norm(axis)
             origin = (v[tris].mean(axis=1) * area[:, None]).sum(axis=0) / area.sum()
             up = None
+            xdir = pl.get("ref_normal")
+            if xdir is None and has_rays:
+                xdir = _face_x_direction(v, tris, area, axis)
         else:
+            xdir = None
             fr = pl["frame"]
             origin = np.asarray(fr["origin"], dtype=np.float64)
             axis = np.asarray(fr["axis"], dtype=np.float64)
@@ -207,21 +284,35 @@ def build_channel_sources(setup: dict, opt_doc: dict, scene: Scene, opt: dict[st
             ex0, ey0 = _frame(axis, up)
             rect_o, rect_u, rect_v = origin, ex0 * float(size[0]), ey0 * float(size[1])
             mode = 2 if shape in ("disc", "ellipse") else 1
-        if flip:
-            axis = -axis
-        ex, ey = _frame(axis, up)
+        fx = _frame_x(axis, np.asarray(xdir, dtype=np.float64)) if (has_rays and xdir is not None) else None
+        if fx is not None:  # a defined +X: flip turns the LED over about X (+X stays, the axis and +Y reverse)
+            ex, ey = fx
+            if flip:
+                axis, ey = -axis, -ey
+        else:
+            if flip:
+                axis = -axis
+            ex, ey = _frame(axis, up)
         rot = np.radians(float(led.get("placement", {}).get("rotation_deg", 0.0)))
         if rot:
             ex, ey = np.cos(rot) * ex + np.sin(rot) * ey, -np.sin(rot) * ex + np.cos(rot) * ey
+        base_origin = origin
+        off = led.get("placement", {}).get("offset_mm")
+        if off and (float(off[0]) or float(off[1])):  # a nudge along the LED's own x / y
+            origin = origin + float(off[0]) * ex + float(off[1]) * ey
         scale = float(led.get("scale", 1.0))
         for ch in model["channels"]:
             spec = spectral.spectrum_on_grid(ch.get("spectrum"))
             eff = spectral.luminous_efficacy(spec)
             flux_lm = float(ch["flux_lm"]) * scale
             rays = rays_cdf = None
+            shift = (0.0, 0.0)
             if (ch.get("source") or {}).get("type") == "rays":
                 rays = rayfile.load(ch["source"]["file"])
-                rays_cdf = _ray_weights(rays)
+                rays_cdf = rayfile.weights_cdf(ch["source"]["file"])
+                sh = ch["source"].get("shift")
+                if sh:
+                    shift = (float(sh[0]), float(sh[1]))
                 if np.isfinite(rays[:, 7]).all():
                     spec = spectral.spectrum_on_grid(ch["source"].get("spectrum") or ch.get("spectrum"))
                     eff = spectral.luminous_efficacy(spec)
@@ -253,6 +344,8 @@ def build_channel_sources(setup: dict, opt_doc: dict, scene: Scene, opt: dict[st
                     origin=origin,
                     rays=rays,
                     rays_cdf=rays_cdf,
+                    shift=shift,
+                    base_origin=base_origin,
                 )
             )
     if not sources:
@@ -263,10 +356,29 @@ def build_channel_sources(setup: dict, opt_doc: dict, scene: Scene, opt: dict[st
 def emitter_extent(src: ChannelSource) -> list[float]:
     """Width and height (mm) of the emitting area along the LED's ``ex`` / ``ey`` axes, for drawing the LED marker."""
     if src.mode == 0:
-        pts = np.concatenate([src.tri_v0, src.tri_v0 + src.tri_e1, src.tri_v0 + src.tri_e2], axis=0) - src.origin
+        pts = np.concatenate([src.tri_v0, src.tri_v0 + src.tri_e1, src.tri_v0 + src.tri_e2], axis=0) - (src.base_origin if src.base_origin is not None else src.origin)
         a, b = pts @ src.ex, pts @ src.ey
         return [float(a.max() - a.min()), float(b.max() - b.min())]
     return [float(np.linalg.norm(src.rect_u)), float(np.linalg.norm(src.rect_v))]
+
+
+def source_marker(src: ChannelSource, source_doc: dict | None) -> dict | None:
+    """Where the bright spot and the footprint of a measured ray set lie in the model (after shift, rotation, flip and
+    nudge), for the 3D marker: ``{spot, footprint: {center, half}}`` or None for a channel without a ray set."""
+    if src.rays is None or not source_doc:
+        return None
+    sx, sy = src.shift
+
+    def at(p) -> list[float]:
+        return (src.origin + (float(p[0]) - sx) * src.ex + (float(p[1]) - sy) * src.ey).tolist()
+
+    out: dict = {}
+    if source_doc.get("spot"):
+        out["spot"] = at(source_doc["spot"])
+    fp = source_doc.get("footprint")
+    if fp:
+        out["footprint"] = {"center": at(fp["center"]), "half": [float(fp["half"][0]), float(fp["half"][1])]}
+    return out or None
 
 
 def _ray_uniform(seed: int, ids: np.ndarray) -> np.ndarray:
@@ -302,7 +414,8 @@ def emit_ids(src: ChannelSource, ids: np.ndarray, seed: int, eps: float):
     if src.rays is not None:
         idx = np.minimum(np.searchsorted(src.rays_cdf, _ray_uniform(seed, ids)), len(src.rays) - 1)
         s = src.rays[idx].astype(np.float64)
-        o[:] = src.origin + s[:, 0:1] * src.ex + s[:, 1:2] * src.ey + s[:, 2:3] * src.axis + src.axis * eps
+        sx, sy = src.shift
+        o[:] = src.origin + (s[:, 0:1] - sx) * src.ex + (s[:, 1:2] - sy) * src.ey + s[:, 2:3] * src.axis + src.axis * eps
         d[:] = s[:, 3:4] * src.ex + s[:, 4:5] * src.ey + s[:, 5:6] * src.axis
         has = np.isfinite(s[:, 7])
         if has.any():  # a ray with a wavelength keeps it, the others take one from the LED spectrum

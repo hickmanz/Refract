@@ -83,6 +83,16 @@ export interface Selection {
   showRays: boolean;
 }
 /** `rays`: where the rays that are shown land (whatever filter they have). */
+/** A dot the user left on the map in the 3D view: where (model point, and u / v as fractions of the map, v up) and on which detector. */
+export interface MapMarker {
+  id: number;
+  detector: string;
+  u: number;
+  v: number;
+  point: number[];
+  /** The size of the map (its longer side, model units): the dot and its label are drawn in proportion to it. */
+  size: number;
+}
 export type MapLayer = "run" | "selection" | "rays" | "off";
 export type SurfaceLayer = "selection" | "heat" | "off";
 /** `custom`: rays that were asked for by something else (the inspector, the fan of a cut). */
@@ -232,6 +242,20 @@ export function useAnalysisView(
       eventColor: (e) => EVENTS[e]?.color ?? 0x6b7280,
     };
   });
+
+  // ── value markers: with the tool on, a click on the map in the 3D view leaves a dot with the value (for screenshots) ──
+  const markerTool = ref(false);
+  const markers = ref<MapMarker[]>([]);
+  let markerSeq = 0;
+  function addMarker(m: Omit<MapMarker, "id">) {
+    markers.value = [...markers.value, { ...m, id: ++markerSeq }];
+  }
+  function removeMarker(id: number) {
+    markers.value = markers.value.filter((m) => m.id !== id);
+  }
+  function clearMarkers() {
+    markers.value = [];
+  }
 
   // ── the surface inspector and the surface hit map ───────────────────────────────
   const inspecting = ref(false);
@@ -466,6 +490,7 @@ export function useAnalysisView(
   }
 
   watch(runId, () => {
+    clearMarkers();
     reset();
     void loadOverview();
   });
@@ -508,6 +533,11 @@ export function useAnalysisView(
     showRays,
     fetchRays,
     clearRays,
+    markerTool,
+    markers,
+    addMarker,
+    removeMarker,
+    clearMarkers,
     inspecting,
     inspected,
     inspectError,

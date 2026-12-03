@@ -121,8 +121,32 @@ before relying on them: LED binning, real diffuser scattering and surface textur
 ## Ray files
 
 *Library, LEDs, Light source data, Measured ray set* reads a text file with one ray per line: `x y z l m n flux [wavelength_nm]`
-(millimetres, direction cosines, +z along the emission axis). Binary and XML vendor formats (TM-25, Zemax DAT/SRC) must be
-exported to this form first. IES and LDT files are intensity tables, not ray sets: enter them as a polar table.
+(millimetres, direction cosines, +z along the emission axis), or a **LightTools binary ray file** (`.ray`, magic `LTRF`, version 2:
+a 44-byte header, 28-byte float32 records `x y z l m n flux`, the marker `LTRFEND`) as it is. Other binary and XML vendor formats
+(TM-25, Zemax DAT/SRC) must be exported to the text form first. IES and LDT files are intensity tables, not ray sets: enter them as a polar table.
+
+- A text set is limited to 2,000,000 rays, a LightTools file may have up to 6,000,000 and is kept whole (about 160 MB per channel in memory at 5 million rays).
+- Rays of a binary file that start more than 3 mm from the axis are grazing rays extrapolated onto the measurement plane; they are left out and the
+  share of flux this removes is shown at import. The file's own flux total is shown but not used: the channel's flux (lm) is.
+- *Choose the R, G, B files* imports several files at once: each goes to the channel named in brackets in its file name, `(R)`, `(G)` or `(B)`.
+  The import shows where each channel's rays start (the bright spot is the die, the dashed box holds 90 % of the flux).
+- **Shift**: the measured rays are positioned relative to the origin of the measurement, which is rarely the centre of the package.
+  *Centre on the dies* (done automatically when several files are imported) subtracts the middle of the dies from every ray position, the same for every
+  channel, so the distance between the dies is kept. The LED's origin is the centre of the face it is placed on: place it on the top face of the package.
+
+### Orientation of an LED with a measured ray set
+
+The dies are not at the centre of the package, so the direction the LED sits in matters. In the *LEDs* tab each such LED shows a top-view diagram (the
+emitting area, a dot per die, the footprint, the LED's X axis in red and Y axis in green) and the same dots and axes are drawn on the LED in the 3D view
+(the LED you hover or edit is drawn bigger).
+
+- The LED's **+X direction** follows a side face of the LED body you pick (*X points: Pick a side face*, the red axis points out of that face). Without a pick it
+  follows the outline of the emitting face (the long side of an elongated face; for a rectangular one of its four side directions, so a rotation
+  comes in 90 degree steps); for a round face it falls back to a fixed world direction, so pick a side face or rotate.
+- **Rotation** turns the ray set about the emission axis, counter-clockwise seen from outside the face (0/90/180/270 buttons, ±90 buttons, or degrees).
+- **Flip** turns the LED over about its X axis (the LED then shines into the part).
+- **Nudge** (mm, along the LED's own X and Y) moves the source when the picked face is not centred on the package.
+- LEDs with a datasheet model are rotation-symmetric and are built as before.
 
 ## Tests
 

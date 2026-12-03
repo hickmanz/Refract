@@ -133,7 +133,7 @@
       </aside>
 
       <!-- ───────── right: 3D view and results ───────── -->
-      <main class="stage" :class="{ picking: !!ws.pick.value, 'tree-open': treeShown }">
+      <main class="stage" :class="{ picking: !!ws.pick.value || av.markerTool.value, 'tree-open': treeShown }">
         <canvas ref="canvasEl" class="viewer-host" @contextmenu.prevent="onCanvasContextMenu" />
 
         <div v-if="ws.ready.value || ws.meta.value?.model_ready" class="viewbar" @click.stop>
@@ -152,7 +152,7 @@
 
               <ToolbarPopover>
                 <template #trigger="{ open, toggle }">
-                  <button class="tbtn" :class="{ on: open }" title="What is shown in the 3D view" aria-haspopup="menu" :aria-expanded="open" @click="toggle">
+                  <button class="tbtn" :class="{ on: open }" :title="displayChangedList.length ? `What is shown in the 3D view\nChanged: ${displayChangedList.join(', ')}` : 'What is shown in the 3D view'" aria-haspopup="menu" :aria-expanded="open" @click="toggle">
                     <Eye :size="15" /><span class="tlabel">Display</span>
                     <span v-if="displayChanged" class="tbadge">{{ displayChanged }}</span>
                     <ChevronDown :size="11" class="tbtn-caret" />
@@ -246,6 +246,14 @@
           </div>
           <button class="btn small primary" @click="stopPick">Done <kbd>Esc</kbd></button>
         </div>
+        <div v-if="av.markerTool.value" class="pick-pill" role="status">
+          <span class="pp-dot" style="background: #ffffff; border: 2px solid #111" />
+          <div class="pp-text">
+            <div class="pp-title">Marking values</div>
+            <div class="pp-sub">Click the map to leave a dot with its value. Click a dot to remove it.</div>
+          </div>
+          <button class="btn small primary" @click="av.markerTool.value = false">Done <kbd>Esc</kbd></button>
+        </div>
         <div v-if="hoverText && !ws.pick.value" class="legend hover-tip">{{ hoverText }}</div>
 
         <ModelTreeOverlay
@@ -282,7 +290,7 @@
         <!-- right: Live and Analysis stack under the simulation buttons instead of overlapping -->
         <div v-if="!resultsCover" class="right-dock">
           <LivePanel v-if="livePanelOpen && ws.ready.value" :live="live" :view="view" @close="livePanelOpen = false" />
-          <AnalysisDock v-if="dockShown" :ctx="dockCtx" :has-run="!!activeRun" :run-id="activeRun" :runs="pickableRuns" @close="dockOpen = false" @open-results="resultsShown = true" @pick-run="pickRunForDock" />
+          <AnalysisDock v-if="dockShown" :ctx="dockCtx" :has-run="!!activeRun" :run-id="activeRun" :runs="pickableRuns" :marker-rows="markerReadouts.map((m) => ({ id: m.marker.id, n: m.n, text: m.text || 'map not shown' }))" @close="dockOpen = false" @open-results="resultsShown = true" @pick-run="pickRunForDock" />
         </div>
 
         <HotkeyOverlay :hotkeys="viewer.hotkeys.activeHotkeys.value" :visible="showHotkeys" />
@@ -360,6 +368,7 @@ import {
   Zap,
 } from "lucide-vue-next";
 import * as THREE from "three";
+import { fmtNum } from "../utils/colormap";
 import { api, type DetectorResult, type MeshQuality, type RunScene, type StateResult } from "../api";
 import { createWorkspace, hexToNumber, provideWorkspace } from "../composables/useWorkspace";
 import { provideAnalysisView, useAnalysisView, type AnalysisCtx, type MapScale, type ModelMap } from "../composables/useAnalysisView";
@@ -367,7 +376,8 @@ import { useSectionLight } from "../composables/useSectionLight";
 import SectionLight from "../components/analysis/SectionLight.vue";
 import { useThreeViewer, type TreeNode } from "../composables/viewer/useThreeViewer";
 import { useSetupScene, type FaceHighlight } from "../composables/useSetupScene";
-import { useResultsOverlay } from "../composables/useResultsOverlay";
+import { useResultsOverlay, type LedMarkerItem } from "../composables/useResultsOverlay";
+import { hexToInt, nmToHex } from "../utils/ledSource";
 import { useOpticalMeshOverlay } from "../composables/useOpticalMeshOverlay";
 import { useLivePreview } from "../composables/useLivePreview";
 import { isDark, toggleTheme, viewportBackground } from "../composables/useTheme";
@@ -764,7 +774,21 @@ function toggleDock() {
 }
 // the layers of the analysis only work while the 3D view is on screen; clicking a face inspects it while the panel is open
 watch(() => !!activeRun.value && !resultsShown.value, (v) => (av.viewActive.value = v), { immediate: true });
-watch(() => dockShown.value && !!activeRun.value, (v) => (av.inspecting.value = v), { immediate: true });
+// (the marker tool is a temporary mode like picking faces: while it is on, nothing else picks)
+watch(() => dockShown.value && !!activeRun.value && !av.markerTool.value, (v) => (av.inspecting.value = v), { immediate: true });
+watch(() => av.markerTool.value, (on) => {
+  if (!on) return;
+  ws.pick.value = null;
+  sceneCtl.setHover(null);
+  hoverText.value = "";
+});
+watch(() => ws.pick.value, (p) => {
+  if (p) av.markerTool.value = false;
+});
+// the tool needs the dock and an open run: without them it turns itself off
+watch(() => dockShown.value && !!activeRun.value, (v) => {
+  if (!v) av.markerTool.value = false;
+});
 /** Faces painted by the light path analysis (inspected face, surface hit map). */
 const analysisHighlights = computed<FaceHighlight[]>(() => av.highlights.value);
 // the exit surfaces / receivers are painted only while their tab is open (or faces are being picked into one)
@@ -868,7 +892,7 @@ watch(
 );
 // While faces are being picked, a click must not change the part selection.
 watch(
-  () => !!ws.pick.value || av.inspecting.value,
+  () => !!ws.pick.value || av.inspecting.value || av.markerTool.value,
   (picking) => (picking ? viewer.interaction.suppress("partSelect") : viewer.interaction.unsuppress("partSelect")),
   { immediate: true },
 );
@@ -929,9 +953,16 @@ watch(
   },
 );
 /** How many Display options differ from the default, shown as a badge on the button. */
-const displayChanged = computed(
-  () => Number(dimOthers.value) + Number(allTransparent.value) + Number(ws.meshAll.value) + Number(!showLeds.value) + Number(sceneCtl.anyHidden.value),
-);
+const displayChangedList = computed(() => {
+  const out: string[] = [];
+  if (allTransparent.value) out.push("See-through");
+  if (dimOthers.value) out.push("Fade others");
+  if (ws.meshAll.value) out.push("Mesh shown");
+  if (!showLeds.value) out.push("LEDs hidden");
+  if (sceneCtl.visibilityChanged.value) out.push("Parts shown or hidden");
+  return out;
+});
+const displayChanged = computed(() => displayChangedList.value.length);
 /** Light at the cut: the flux through the plane and the ray fan (needs an opened run). */
 const sectionLight = useSectionLight(
   activeRun,
@@ -1057,6 +1088,7 @@ const pickHint = computed(() => {
   const p = ws.pick.value;
   if (!p) return "";
   if (p.kind === "led") return p.ledId === "__new__" ? "Click the emitting face of each LED." : "Click the emitting face of this LED.";
+  if (p.kind === "ledOrient") return "Click a side face of the LED body: the LED's X axis (red) will point out of that face.";
   if (p.kind === "detector") return "Click the faces you look at (click again to remove). Rays leaving through them are measured.";
   if (p.kind === "override") return "Click faces of the highlighted part to give them their own finish.";
   if (p.kind === "group") return "Click the faces that make up this surface (click again to remove).";
@@ -1079,6 +1111,7 @@ const pickInfo = computed(() => {
     return { title: `Picking the exit faces of ${d?.name || "this detector"}`, sub: `${toggle}. Rays leaving through them are measured`, color: "#06b6d4" };
   }
   if (p.kind === "led") return { title: p.ledId === "__new__" ? "Picking the emitting face of each LED" : "Picking the emitting face of this LED", sub: "Click the face the LED shines out of", color: "#f97316" };
+  if (p.kind === "ledOrient") return { title: "Picking the side the LED's X axis points to", sub: "Click a side face of the LED body; X (red) will point out of it", color: "#ef4444" };
   if (p.kind === "override") {
     const inst = ws.parts.value.find((x) => x.id === p.instanceId);
     return { title: `Picking faces of ${inst?.name || "the part"} with their own finish`, sub: toggle, color: "#a855f7" };
@@ -1160,11 +1193,22 @@ async function onClick(e: MouseEvent) {
   const pick = ws.pick.value;
   // A plain click on empty space clears the selection, whatever made it (the viewport, the Parts tab or the tree). The viewer does this
   // for its own selection; the Parts tab can hold a selection the viewer does not have (e.g. a hidden part), so it is cleared here too.
-  if (!pick && !av.inspecting.value && viewer.modelLoaded.value && !viewer.interaction.isClickConsumed() && !e.ctrlKey && !e.metaKey && e.button === 0) {
+  if (!pick && !av.inspecting.value && !av.markerTool.value && viewer.modelLoaded.value && !viewer.interaction.isClickConsumed() && !e.ctrlKey && !e.metaKey && e.button === 0) {
     if ((ws.selectedPart.value || viewer.selectedNodeIds.value.length) && viewer.raycastFromCursor(e).length === 0) {
       viewer.clearSelection();
       ws.selectedPart.value = null;
     }
+  }
+  // the marker tool: a click on the map leaves a dot with its value (a click on a dot takes it away). It is a temporary mode: no other picking happens while it is on
+  if (!pick && av.markerTool.value && activeRun.value && viewer.modelLoaded.value && !viewer.interaction.isClickConsumed() && e.button === 0) {
+    const front = viewer.raycastFromCursor(e)[0] as THREE.Intersection | undefined;
+    const hit = overlay.pickMap(e, front?.distance);
+    if (hit) {
+      const near = av.markers.value.find((m) => m.detector === hit.detector && Math.hypot(m.u - hit.u, m.v - hit.v) < 0.02);
+      if (near) av.removeMarker(near.id);
+      else if (sampleMap(hit.detector, hit.u, hit.v)) av.addMarker({ detector: hit.detector, u: hit.u, v: hit.v, point: hit.point, size: hit.size });
+    }
+    return;
   }
   if (!pick && av.inspecting.value && activeRun.value && viewer.modelLoaded.value && !viewer.interaction.isClickConsumed()) {
     // the surface inspector of the light path analysis
@@ -1201,10 +1245,20 @@ async function onClick(e: MouseEvent) {
         s.leds.push({ id: lid, name: `LED ${s.leds.length + 1}`, model: ws.newLedModel.value, enabled: true, scale: 1, placement });
       } else {
         const led = s.leds.find((l) => l.id === pick.ledId);
-        if (led) led.placement = { ...placement, flip: led.placement.flip };
+        if (led) {
+          // picking the emitting face again keeps how the LED was turned, nudged and oriented
+          const { flip, rotation_deg, orient_ref, offset_mm } = led.placement;
+          led.placement = { ...placement, flip, rotation_deg, orient_ref, offset_mm };
+        }
       }
     });
     if (pick.ledId !== "__new__") ws.pick.value = null;
+  } else if (pick.kind === "ledOrient") {
+    ws.mutate((s) => {
+      const led = s.leds.find((l) => l.id === pick.ledId);
+      if (led) led.placement.orient_ref = { part: pattern, face: hit.face, sig };
+    });
+    ws.pick.value = null;
   } else if (pick.kind === "override") {
     if (hit.instanceId !== pick.instanceId) {
       ws.selectedPart.value = hit.instanceId;
@@ -1261,7 +1315,7 @@ function applyHover(instanceId: string, face: number) {
   const pick = ws.pick.value ?? (av.inspecting.value && activeRun.value ? ({ kind: "inspect" } as const) : null);
   if (!pick) return;
   const inst = ws.parts.value.find((p) => p.id === instanceId);
-  let color = pick.kind === "led" ? 0xf97316 : pick.kind === "detector" || pick.kind === "inspect" ? 0x06b6d4 : pick.kind === "group" ? hexToNumber(ws.setup.value?.analysisGroups?.find((g) => g.id === pick.groupId)?.color) : 0xa855f7;
+  let color = pick.kind === "led" ? 0xf97316 : pick.kind === "ledOrient" ? 0xef4444 : pick.kind === "detector" || pick.kind === "inspect" ? 0x06b6d4 : pick.kind === "group" ? hexToNumber(ws.setup.value?.analysisGroups?.find((g) => g.id === pick.groupId)?.color) : 0xa855f7;
   let action: "add" | "remove" | "" = "";
   const s = ws.setup.value;
   if (inst && s && (pick.kind === "group" || pick.kind === "detector")) {
@@ -1277,7 +1331,9 @@ function applyHover(instanceId: string, face: number) {
 
 function onKey(e: KeyboardEvent) {
   if (e.key !== "Escape" || menu.visible) return;
-  if (ws.pick.value) {
+  if (av.markerTool.value) {
+    av.markerTool.value = false;
+  } else if (ws.pick.value) {
     ws.pick.value = null;
     sceneCtl.setHover(null);
     hoverText.value = "";
@@ -1400,19 +1456,65 @@ const mapScales = computed<MapScale[]>(() => {
   return res.detectors.flatMap((d, di) => (sc.detectors.some((x) => x.id === d.id) ? [mapScaleOf(d, di, part)] : []));
 });
 
+/**
+ * The value of the map that is drawn on the model for detector `detId` at (u, v) (fractions of the map, v up), or null where there is no
+ * data. It reads the same numbers the texture is drawn from, so the label always agrees with the colours.
+ */
+function sampleMap(detId: string, u: number, v: number): { value: number; unit: string } | null {
+  const liveOn = live.enabled.value && !!live.result.value && !!live.scene.value;
+  const res = liveOn ? live.result.value : (current.value?.result ?? null);
+  if (!res) return null;
+  const di = res.detectors.findIndex((x) => x.id === detId);
+  if (di < 0) return null;
+  const d = res.detectors[di];
+  const part = !liveOn ? av.modelMap.value : null;
+  const own = !!part && part.detector === di;
+  const values = own ? part!.values : (d.map ?? d[d.quantity === "luminance" ? "luminance" : "exitance"]);
+  const valid = own ? null : d.valid;
+  const nv = values?.length ?? 0;
+  const nu = values?.[0]?.length ?? 0;
+  if (!nu) return null;
+  const ix = Math.min(Math.max(Math.floor(u * nu), 0), nu - 1);
+  const iy = Math.min(Math.max(Math.floor(v * nv), 0), nv - 1);
+  if (valid && !valid[iy]?.[ix]) return null;
+  const value = values[iy]?.[ix];
+  return typeof value === "number" && Number.isFinite(value) ? { value, unit: mapScaleOf(d, di, part).unit } : null;
+}
+/** The markers with the text of their value (an empty text when the map they sit on is not shown). */
+const markerReadouts = computed(() =>
+  av.markers.value.map((marker, i) => {
+    const s = sampleMap(marker.detector, marker.u, marker.v);
+    return { marker, n: i + 1, text: s ? `${fmtNum(s.value)}${s.unit ? " " + s.unit : ""}` : "" };
+  }),
+);
+watch(() => av.markers.value, refreshOverlay);
+
 const LED_COLORS = [0xf97316, 0x22c55e, 0x3b82f6, 0xe11d48, 0xa855f7, 0x14b8a6, 0xeab308];
 function refreshOverlay() {
   overlay.clear();
   const diag = ws.partsDoc.value?.diagonal ?? 50;
   if (showLeds.value && ws.check.value) {
-    const seen = new Set<string>();
-    const items: { origin: number[]; axis: number[]; color: number; ex?: number[]; ey?: number[]; size?: number[] }[] = [];
+    const byLed = new Map<string, LedMarkerItem>();
     ws.check.value.channels.forEach((c) => {
-      if (seen.has(c.led)) return;
-      seen.add(c.led);
-      items.push({ origin: c.origin, axis: c.axis, ex: c.ex, ey: c.ey, size: c.size, color: LED_COLORS[(seen.size - 1) % LED_COLORS.length] });
+      const key = c.ledId ?? c.led;
+      let item = byLed.get(key);
+      if (!item) {
+        item = {
+          origin: c.origin,
+          axis: c.axis,
+          ex: c.ex,
+          ey: c.ey,
+          size: c.size,
+          faceCenter: c.faceCenter,
+          color: LED_COLORS[byLed.size % LED_COLORS.length],
+          highlight: !!c.ledId && ws.ledHighlight.value === c.ledId,
+          channels: [],
+        };
+        byLed.set(key, item);
+      }
+      if (c.marker) item.channels!.push({ color: hexToInt(nmToHex(c.peakNm ?? 550)), spot: c.marker.spot, footprint: c.marker.footprint });
     });
-    overlay.setLedMarkers(items, diag);
+    overlay.setLedMarkers([...byLed.values()], diag);
   }
   // the live simulation draws its map on the model; otherwise the opened run does
   const liveOn = live.enabled.value && !!live.result.value && !!live.scene.value;
@@ -1428,9 +1530,11 @@ function refreshOverlay() {
       const scale = mapScaleOf(d, di, part);
       if (part && part.detector === di) drawMap(canvas, part.values, null, 0, scale.vmax, { flipV: false });
       else drawMap(canvas, d.map ?? d[d.quantity === "luminance" ? "luminance" : "exitance"], d.valid, 0, scale.vmax, { flipV: false });
-      maps.push({ corners: s.corners, normal: s.n, canvas, mesh: s.mesh });
+      maps.push({ id: d.id, corners: s.corners, normal: s.n, canvas, mesh: s.mesh });
     });
     overlay.setMaps(maps, Math.max(diag * 0.0006, 0.01));
+    // the dots the user left on the map, with the value that is under them now
+    overlay.setMarkers(markerReadouts.value.filter((m) => m.text !== "").map((m) => ({ point: m.marker.point, size: m.marker.size, label: m.text })));
   }
   // the orientation of the exit map (its axes) is only drawn while the Exit tab is open
   // (they follow the map that is drawn on the model: the opened run's own geometry when its map is shown, else the current setup)
@@ -1480,7 +1584,7 @@ watch(
   },
   { immediate: true },
 );
-watch([drape, showLeds, tab, () => ws.check.value, () => live.result.value, () => live.scene.value, () => live.enabled.value], refreshOverlay);
+watch([drape, showLeds, tab, () => ws.check.value, () => live.result.value, () => live.scene.value, () => live.enabled.value, () => ws.ledHighlight.value], refreshOverlay);
 watch(() => viewer.modelLoaded.value, (v) => v && refreshOverlay());
 
 onMounted(() => {

@@ -4,6 +4,21 @@ import * as THREE from "three";
 import type { AnalysisRayPath } from "../api";
 
 export type RayColorMode = "led" | "flux" | "bounce" | "event" | "group" | "face";
+/** One LED in the 3D view: where it emits from and along, the emitting face, and (measured ray sets) its dies. */
+export interface LedMarkerItem {
+  origin: number[];
+  axis: number[];
+  color: number;
+  ex?: number[];
+  ey?: number[];
+  size?: number[];
+  /** The centre of the emitting face (the outline is drawn around it; `origin` is that plus the placement nudge). */
+  faceCenter?: number[];
+  /** Draw this LED bigger (the one being edited or hovered). */
+  highlight?: boolean;
+  /** Measured ray sets, per channel: the bright spot and the 90 % footprint in the model, and the channel colour. */
+  channels?: { color: number; spot?: number[]; footprint?: { center: number[]; half: number[] } }[];
+}
 /** A layer of space beside a cut plane: from the plane (`origin`) up to `thickness` mm in the direction `normal`. */
 export interface Slab {
   origin: number[];
@@ -81,15 +96,20 @@ export function useResultsOverlay(viewer: Viewer) {
   function clear() {
     clearRays();
     clippable(false);
+    mapMeshes.length = 0;
     for (const child of [...group.children]) group.remove(child);
     disposables.splice(0).forEach((d) => d.dispose());
   }
 
   /** Quads textured with canvases (row 0 of the canvas = detector v-min). */
-  function setMaps(maps: { corners: number[][]; normal: number[]; canvas: HTMLCanvasElement; mesh?: { positions: number[]; normals: number[]; uv: number[] } }[], offset: number) {
+  function setMaps(maps: { id?: string; corners: number[][]; normal: number[]; canvas: HTMLCanvasElement; mesh?: { positions: number[]; normals: number[]; uv: number[] } }[], maxOffset: number) {
     attach();
     for (const m of maps) {
       const c = m.corners.map((p) => new THREE.Vector3(p[0], p[1], p[2]));
+      // the push out of the face follows the size of this map, not of the whole model (a far wall must not lift a small map off its face);
+      // `maxOffset` (from the model size) is only the upper limit
+      const edge = Math.max(c[0].distanceTo(c[1]), c[0].distanceTo(c[3] ?? c[2]), 1e-6);
+      const offset = Math.min(maxOffset, Math.max(edge * 0.003, 0.005));
       const n = new THREE.Vector3(m.normal[0], m.normal[1], m.normal[2]).normalize().multiplyScalar(offset);
       const geom = new THREE.BufferGeometry();
       if (m.mesh) {
@@ -119,9 +139,123 @@ export function useResultsOverlay(viewer: Viewer) {
       mesh.renderOrder = 12;
       mesh.raycast = () => {};
       group.add(mesh);
+      mapMeshes.push({ mesh, id: m.id ?? "", edge });
       disposables.push(geom, mat, tex);
     }
     clippable(true);
+  }
+
+  /** The maps that are on the model (they do not take part in the normal picking: see `pickMap`). */
+  const mapMeshes: { mesh: THREE.Mesh; id: string; edge: number }[] = [];
+
+  /**
+   * Where the cursor is on a map: the detector, u / v as fractions of the map (v up), the point in the model and the size of the map.
+   * `occludedBy` is the distance to the first thing of the model under the cursor: a map behind it is not picked.
+   */
+  function pickMap(event: MouseEvent | PointerEvent, occludedBy?: number): { detector: string; u: number; v: number; point: number[]; size: number } | null {
+    const camera = viewer.camera.value as THREE.Camera | null;
+    const el = ((viewer.renderer?.value as THREE.WebGLRenderer | null)?.domElement ?? null) as HTMLElement | null;
+    if (!camera || !el || !mapMeshes.length) return null;
+    group.updateMatrixWorld(true);
+    camera.updateMatrixWorld(true);
+    const rect = el.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, camera);
+    let best: { d: number; entry: (typeof mapMeshes)[number]; uv: THREE.Vector2; point: THREE.Vector3 } | null = null;
+    for (const entry of mapMeshes) {
+      const hits: THREE.Intersection[] = [];
+      THREE.Mesh.prototype.raycast.call(entry.mesh, ray, hits); // the map's own raycast is switched off so that it never blocks the picking of faces
+      for (const h of hits) {
+        if (h.uv && (!best || h.distance < best.d)) best = { d: h.distance, entry, uv: h.uv.clone(), point: h.point.clone() };
+      }
+    }
+    if (!best) return null;
+    const slack = Math.max(best.entry.edge * 0.02, 0.05);
+    if (occludedBy !== undefined && best.d > occludedBy + slack) return null;
+    return { detector: best.entry.id, u: THREE.MathUtils.clamp(best.uv.x, 0, 1), v: THREE.MathUtils.clamp(best.uv.y, 0, 1), point: best.point.toArray(), size: best.entry.edge };
+  }
+
+  const MARKER_DOT_PX = 5; // radius of a marker dot on the screen
+  const MARKER_LABEL_PX = 24; // height of a marker label on the screen
+  /** The length in the model that is px pixels long on the screen at t (perspective or orthographic). */
+  function pixelsToWorld(renderer: THREE.WebGLRenderer, camera: THREE.Camera, at: THREE.Vector3, px: number): number {
+    const heightPx = renderer.domElement.clientHeight || 1;
+    let worldHeight: number;
+    if ((camera as THREE.PerspectiveCamera).isPerspectiveCamera) {
+      const cam = camera as THREE.PerspectiveCamera;
+      worldHeight = 2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2) * Math.max(at.distanceTo(cam.position), 1e-6);
+    } else {
+      const cam = camera as THREE.OrthographicCamera;
+      worldHeight = (cam.top - cam.bottom) / (cam.zoom || 1);
+    }
+    return (worldHeight * px) / heightPx;
+  }
+
+  /** The dots the user left on the map, each with its value as a label. They are drawn on top of everything (depth test off). */
+  function setMarkers(items: { point: number[]; size: number; label: string }[]) {
+    attach();
+    for (const it of items) {
+      const p = new THREE.Vector3(it.point[0], it.point[1], it.point[2]);
+
+      // the dot and the label keep the same size on the screen (in pixels) at any zoom: each is rescaled just before it is drawn
+      const dotGeom = new THREE.SphereGeometry(1, 14, 10);
+      const dotMat = new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true });
+      const dot = new THREE.Mesh(dotGeom, dotMat);
+      const rimGeom = new THREE.SphereGeometry(1, 14, 10);
+      const rimMat = new THREE.MeshBasicMaterial({ color: 0x111111, side: THREE.BackSide, depthTest: false, transparent: true });
+      const rim = new THREE.Mesh(rimGeom, rimMat);
+      for (const [m, px] of [[dot, MARKER_DOT_PX], [rim, MARKER_DOT_PX * 1.45]] as [THREE.Mesh, number][]) {
+        m.position.copy(p);
+        m.raycast = () => {};
+        m.onBeforeRender = (renderer, _scene, camera) => {
+          m.scale.setScalar(pixelsToWorld(renderer, camera, m.position, px));
+          m.updateMatrixWorld();
+        };
+      }
+      rim.renderOrder = 15;
+      dot.renderOrder = 16;
+      group.add(rim, dot);
+      disposables.push(dotGeom, dotMat, rimGeom, rimMat);
+
+      // the label: a sprite with the value, beside the dot
+      // drawn at the size it has on the screen (in device pixels), so one texel is one screen pixel and the text stays sharp
+      const labelPx = Math.round(MARKER_LABEL_PX * Math.min(window.devicePixelRatio || 1, 3));
+      const pad = Math.round(labelPx * 0.2);
+      const fontPx = Math.round(labelPx * 0.6);
+      const cv = document.createElement("canvas");
+      const ctx = cv.getContext("2d")!;
+      ctx.font = `400 ${fontPx}px sans-serif`;
+      cv.width = Math.ceil(ctx.measureText(it.label).width) + pad * 2;
+      cv.height = fontPx + pad * 2;
+      ctx.font = `400 ${fontPx}px sans-serif`;
+      ctx.fillStyle = "rgba(17,17,17,0.88)";
+      ctx.beginPath();
+      ctx.roundRect(0, 0, cv.width, cv.height, labelPx * 0.2);
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.textBaseline = "middle";
+      ctx.fillText(it.label, pad, cv.height / 2 + 2);
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.generateMipmaps = false; // mipmaps would soften the text
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      const spriteMat = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true, toneMapped: false });
+      const sprite = new THREE.Sprite(spriteMat);
+      const aspect = cv.width / cv.height;
+      sprite.center.set(-0.08, -0.15); // up and to the right of the dot
+      sprite.position.copy(p);
+      sprite.onBeforeRender = (renderer, _scene, camera) => {
+        const h = pixelsToWorld(renderer, camera, sprite.position, MARKER_LABEL_PX);
+        sprite.scale.set(h * aspect, h, 1);
+        sprite.updateMatrixWorld();
+      };
+      sprite.renderOrder = 17;
+      sprite.raycast = () => {};
+      group.add(sprite);
+      disposables.push(tex, spriteMat);
+    }
   }
 
   /**
@@ -283,7 +417,7 @@ export function useResultsOverlay(viewer: Viewer) {
    * emission axis. The arrow is sized from the emitter (about 1.5 x its larger side), not from the model.
    * `diag` (model diagonal) only bounds the size and is the fallback when the emitter size is unknown.
    */
-  function setLedMarkers(items: { origin: number[]; axis: number[]; color: number; ex?: number[]; ey?: number[]; size?: number[] }[], diag: number) {
+  function setLedMarkers(items: LedMarkerItem[], diag: number) {
     attach();
     const V = (a: number[]) => new THREE.Vector3(a[0], a[1], a[2]);
     for (const it of items) {
@@ -292,15 +426,16 @@ export function useResultsOverlay(viewer: Viewer) {
       const emitter = it.size && it.size.length >= 2 && it.size[0] > 0 && it.size[1] > 0 ? Math.max(it.size[0], it.size[1]) : 0;
       const len = THREE.MathUtils.clamp(emitter > 0 ? emitter * 1.5 : diag * 0.01, diag * 0.004, diag * 0.05);
       const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis);
+      const hi = it.highlight ? 1.7 : 1; // the LED being edited is drawn bigger
 
       const headLen = len * 0.3;
       const shaftLen = len - headLen;
-      const shaftGeom = new THREE.CylinderGeometry(len * 0.035, len * 0.035, shaftLen, 8);
+      const shaftGeom = new THREE.CylinderGeometry(len * 0.035 * hi, len * 0.035 * hi, shaftLen, 8);
       const shaftMat = new THREE.MeshBasicMaterial({ color: it.color });
       const shaft = new THREE.Mesh(shaftGeom, shaftMat);
       shaft.position.copy(origin).addScaledVector(axis, shaftLen / 2);
       shaft.quaternion.copy(quat);
-      const headGeom = new THREE.ConeGeometry(len * 0.11, headLen, 12);
+      const headGeom = new THREE.ConeGeometry(len * 0.11 * hi, headLen, 12);
       const headMat = new THREE.MeshBasicMaterial({ color: it.color });
       const head = new THREE.Mesh(headGeom, headMat);
       head.position.copy(origin).addScaledVector(axis, shaftLen + headLen / 2);
@@ -312,23 +447,69 @@ export function useResultsOverlay(viewer: Viewer) {
       }
       disposables.push(shaftGeom, shaftMat, headGeom, headMat);
 
+      const lift = axis.clone().multiplyScalar(len * 0.01); // keep drawings off the face (no z-fighting)
+      const addLoop = (corners: THREE.Vector3[], color: number, opacity = 1) => {
+        const geom = new THREE.BufferGeometry().setFromPoints(corners.map((p) => p.clone().add(lift)));
+        const mat = new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity });
+        const loop = new THREE.LineLoop(geom, mat);
+        loop.raycast = () => {};
+        loop.renderOrder = 11;
+        group.add(loop);
+        disposables.push(geom, mat);
+      };
       if (emitter > 0 && it.ex && it.ey && it.size) {
         const ex = V(it.ex).multiplyScalar(it.size[0] / 2);
         const ey = V(it.ey).multiplyScalar(it.size[1] / 2);
-        const lift = axis.clone().multiplyScalar(len * 0.01); // keep the outline off the face (no z-fighting)
-        const corners = [
-          origin.clone().sub(ex).sub(ey),
-          origin.clone().add(ex).sub(ey),
-          origin.clone().add(ex).add(ey),
-          origin.clone().sub(ex).add(ey),
-        ].map((p) => p.add(lift));
-        const outlineGeom = new THREE.BufferGeometry().setFromPoints(corners);
-        const outlineMat = new THREE.LineBasicMaterial({ color: it.color });
-        const outline = new THREE.LineLoop(outlineGeom, outlineMat);
-        outline.raycast = () => {};
-        outline.renderOrder = 11;
-        group.add(outline);
-        disposables.push(outlineGeom, outlineMat);
+        const centre = it.faceCenter ? V(it.faceCenter) : origin; // the outline is the emitting face, the arrow starts at the (nudged) LED origin
+        const corners = [centre.clone().sub(ex).sub(ey), centre.clone().add(ex).sub(ey), centre.clone().add(ex).add(ey), centre.clone().sub(ex).add(ey)];
+        addLoop(corners, it.color);
+        if (it.highlight) {
+          const grow = (k: number) => corners.map((p) => centre.clone().add(p.clone().sub(centre).multiplyScalar(k)));
+          addLoop(grow(1.08), 0xffffff, 0.9);
+        }
+      }
+
+      // the measured sources: the 90 % footprint of each channel and a dot at its bright spot (the die)
+      const unit = emitter > 0 ? emitter : len / 1.5;
+      for (const ch of it.channels ?? []) {
+        if (ch.footprint && it.ex && it.ey) {
+          const c = V(ch.footprint.center);
+          const hx = V(it.ex).multiplyScalar(ch.footprint.half[0]);
+          const hy = V(it.ey).multiplyScalar(ch.footprint.half[1]);
+          addLoop([c.clone().sub(hx).sub(hy), c.clone().add(hx).sub(hy), c.clone().add(hx).add(hy), c.clone().sub(hx).add(hy)], ch.color, 0.45);
+        }
+        if (ch.spot) {
+          const r = unit * 0.05 * hi;
+          const geom = new THREE.SphereGeometry(r, 14, 10);
+          const mat = new THREE.MeshBasicMaterial({ color: ch.color });
+          const dot = new THREE.Mesh(geom, mat);
+          dot.position.copy(V(ch.spot)).add(lift.clone().multiplyScalar(2));
+          dot.raycast = () => {};
+          dot.renderOrder = 12;
+          group.add(dot);
+          const ringGeom = new THREE.SphereGeometry(r * 1.35, 14, 10);
+          const ringMat = new THREE.MeshBasicMaterial({ color: 0x111111, side: THREE.BackSide }); // a dark rim so the dot reads on any surface
+          const ring = new THREE.Mesh(ringGeom, ringMat);
+          ring.position.copy(dot.position);
+          ring.raycast = () => {};
+          ring.renderOrder = 11;
+          group.add(ring);
+          disposables.push(geom, mat, ringGeom, ringMat);
+        }
+      }
+
+      // the LED's own axes (X red, Y green) where the rays are placed from: they show which way a rotated or off-centre LED sits
+      if (it.channels?.length && it.ex && it.ey) {
+        const alen = unit * 0.7 * hi;
+        for (const [dir, color] of [[it.ex, 0xef4444], [it.ey, 0x22c55e]] as [number[], number][]) {
+          const arrow = new THREE.ArrowHelper(V(dir).normalize(), origin.clone().add(lift.clone().multiplyScalar(3)), alen, color, alen * 0.28, alen * 0.14);
+          arrow.traverse((o) => {
+            (o as THREE.Mesh).raycast = () => {};
+            (o as THREE.Mesh).renderOrder = 12;
+          });
+          group.add(arrow);
+          disposables.push(arrow.line.geometry, arrow.cone.geometry, arrow.line.material as THREE.Material, arrow.cone.material as THREE.Material);
+        }
       }
     }
     clippable(true);
@@ -375,5 +556,5 @@ export function useResultsOverlay(viewer: Viewer) {
     group.removeFromParent();
   });
 
-  return { clear, clearRays, setMaps, setMapAxes, setViewArrows, setRays, setLedMarkers, setSlice, clearSlice };
+  return { clear, clearRays, setMaps, pickMap, setMarkers, setMapAxes, setViewArrows, setRays, setLedMarkers, setSlice, clearSlice };
 }

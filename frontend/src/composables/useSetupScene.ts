@@ -237,6 +237,8 @@ export function useSetupScene(
     for (const id of leaves.value.keys()) if (!(visibility.value.get(id) ?? enabledByDefault(id))) return true;
     return false;
   });
+  /** True when the user has shown or hidden parts away from the default (the entries only exist where they differ from it). */
+  const visibilityChanged = computed(() => visibility.value.size > 0);
   /** Instance ids of every part currently shown in the viewport. */
   const shownIds = computed(() => {
     const out: string[] = [];
@@ -280,6 +282,41 @@ export function useSetupScene(
     return null;
   }
 
+  /**
+   * The faces that have a finish of their own (the part's "Face overrides"), painted over the colour of their part so that the viewport
+   * shows what the simulation will use. An opaque material or surface preset gives its own colour; a texture only changes the roughness
+   * of the face, so it gets a light tint that marks the face without pretending to know its look.
+   */
+  function overrideFaces(): FaceHighlight[] {
+    const setup = input.setup.value;
+    const lib = input.library.value;
+    const out: FaceHighlight[] = [];
+    if (!setup || !lib) return out;
+    const sel = input.selectedIds.value;
+    for (const inst of input.parts.value) {
+      const eff = resolvePart(inst, setup.parts);
+      if (!eff.enabled || !Object.keys(eff.faces).length) continue;
+      const selected = sel.has(inst.id);
+      // the same fade as the part itself (see-through view, other parts faded)
+      let opacity = input.allTransparent.value ? (selected ? 0.4 : 0.18) : input.dimOthers.value && sel.size > 0 && !selected ? 0.2 : 1;
+      if (eff.material && inst.closed && lib.materials[eff.material]?.mode !== "surface") opacity = Math.min(opacity, 0.95); // a clear part: the painted face still shows
+      for (const [face, finish] of Object.entries(eff.faces)) {
+        const n = Number(face);
+        if (!Number.isInteger(n)) continue;
+        let color: number;
+        let alpha = opacity;
+        if (finish.startsWith("mat:")) color = finishColor(lib.materials[finish.slice(4)] as never).color;
+        else if (lib.finishes[finish]?.type === "opaque") color = finishColor(lib.finishes[finish]).color;
+        else {
+          color = 0x7dd3fc; // a texture / roughness only
+          alpha = Math.min(opacity, 0.45);
+        }
+        out.push({ key: `ovr:${inst.id}:${n}`, instanceId: inst.id, face: n, color, opacity: alpha });
+      }
+    }
+    return out;
+  }
+
   function rebuildOverlay() {
     for (const child of [...overlay.children]) {
       overlay.remove(child);
@@ -291,7 +328,7 @@ export function useSetupScene(
       scene.add(overlay);
       overlayAttached = true;
     }
-    const all = [...input.highlights.value, ...(hover.value ? [hover.value] : [])];
+    const all = [...overrideFaces(), ...input.highlights.value, ...(hover.value ? [hover.value] : [])];
     for (const h of all) {
       const fm = faceMesh(h.instanceId, h.face);
       if (!fm) continue;
@@ -360,5 +397,5 @@ export function useSetupScene(
     overlayMats.forEach((m) => m.dispose());
   });
 
-  return { index, paint, pickFace, pickPart, setHover, hover, leaves, paintVersion, anyHidden, shownIds, leafIdsUnder, setNodesVisible, showAll, isolate };
+  return { index, paint, pickFace, pickPart, setHover, hover, leaves, paintVersion, anyHidden, visibilityChanged, shownIds, leafIdsUnder, setNodesVisible, showAll, isolate };
 }

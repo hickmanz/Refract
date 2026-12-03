@@ -40,6 +40,7 @@
           <select v-model="form.exposure_mode" :title="EXPOSURE_MODES.find((m) => m.id === form.exposure_mode)?.hint">
             <option v-for="m in EXPOSURE_MODES" :key="m.id" :value="m.id">{{ m.label }}</option>
           </select>
+          <ExposureModeHelp :model-value="form.exposure_mode" />
         </label>
         <label class="check small"><input v-model="form.white_balance" type="checkbox" /> neutral white balance</label>
         <button v-if="!busy" class="btn primary small" @click="start"><Camera :size="14" /> Render picture</button>
@@ -63,6 +64,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { Camera, Info, X } from "lucide-vue-next";
 import { api, type RenderState } from "../api";
+import ExposureModeHelp from "./ExposureModeHelp.vue";
 import { DEFAULT_ROOM_LUX, EXPOSURE_MODES, ROOM_LUX_PRESETS, ROOM_LUX_STEPS, fmtLux, luxFromPos, posFromLux, type ExposureMode } from "../utils/roomLux";
 
 const props = defineProps<{ runId: string; state?: string; detectors?: { name: string }[]; detector?: number; projection?: "perspective" | "orthographic" }>();

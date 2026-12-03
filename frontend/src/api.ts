@@ -132,6 +132,12 @@ export interface LedPlacement {
   face?: number;
   sig?: Sig | null;
   flip?: boolean;
+  /** Turn of a measured ray set about the emission axis, degrees (counter-clockwise seen from outside the face). */
+  rotation_deg?: number;
+  /** A side face of the LED body: its outward normal is the LED's +X direction (measured ray sets). */
+  orient_ref?: FaceRef | null;
+  /** Nudge of the LED along its own x / y, mm. */
+  offset_mm?: number[];
   start_body?: string | null;
   origin?: number[];
   axis?: number[];
@@ -252,6 +258,38 @@ export interface RaySource {
   backwardFraction: number;
   angles?: number[];
   intensity?: number[];
+  /** "lighttools" for a LightTools binary file. */
+  format?: string;
+  headerFlux?: number;
+  droppedRays?: number;
+  /** Share of the file's flux that started too far from the axis and was left out. */
+  droppedFraction?: number;
+  /** The brightest spot (the die), the flux centroid and the footprint holding 90 % of the flux: x, y in mm in the ray set's own frame. */
+  spot?: number[];
+  centroid?: number[];
+  footprint?: { center: number[]; half: number[] };
+  /** Start positions, `n` x `n` cells over +-`extent` mm, row by row in y, relative to the brightest cell. */
+  map?: { extent: number; n: number; values: number[] };
+  /** mm taken off the ray x / y when emitting (recentres the set on its package); the same for every channel of an LED. */
+  shift?: number[];
+}
+export interface RayImportInfo {
+  file: string;
+  count: number;
+  hasWavelength: boolean;
+  extentMm: number[];
+  backwardFraction: number;
+  angles: number[];
+  intensity: number[];
+  spectrum?: { type: string; [k: string]: unknown };
+  format?: string;
+  headerFlux?: number;
+  droppedRays?: number;
+  droppedFraction?: number;
+  spot?: number[];
+  centroid?: number[];
+  footprint?: { center: number[]; half: number[] };
+  map?: { extent: number; n: number; values: number[] };
 }
 export interface LedModel {
   id: string;
@@ -274,7 +312,25 @@ export interface CheckResult {
   warnings: string[];
   bodies: { path: string; material: string | null; finish: string; transparent: boolean }[];
   detectors: { id: string; name: string; nu: number; nv: number; areaMm2: number; corners: number[][]; n: number[]; kind?: "exit" | "receiver"; view?: number[]; origin?: number[] }[];
-  channels: { key: string; led: string; channel: string; fluxLm: number; origin: number[]; axis: number[]; startBody: number | null; ex?: number[]; ey?: number[]; size?: number[] }[];
+  channels: {
+    key: string;
+    led: string;
+    ledId?: string;
+    channel: string;
+    channelId?: string;
+    fluxLm: number;
+    origin: number[];
+    axis: number[];
+    startBody: number | null;
+    ex?: number[];
+    ey?: number[];
+    size?: number[];
+    /** The centre of the emitting face (the origin is that plus the placement nudge). */
+    faceCenter?: number[];
+    peakNm?: number;
+    /** Measured ray sets: where the brightest spot and the footprint lie in the model. */
+    marker?: { spot?: number[]; footprint?: { center: number[]; half: number[] } } | null;
+  }[];
   triangles: number;
   resolved: { detectors: Record<string, { instance: string; face: number }[]>; leds: Record<string, { instance: string; face: number }> };
   /** The analysis groups as the simulation sees them (the automatic ones when none are defined). */
@@ -1079,7 +1135,7 @@ export const api = {
   listRuns: (id: string) => request<RunMeta[]>(`/api/revisions/${id}/runs`),
   createRun: (id: string, body: { name?: string; settings?: Partial<RunSettings> }) => post<RunMeta>(`/api/revisions/${id}/runs`, body),
   importRays: async (file: File) =>
-    request<{ file: string; count: number; hasWavelength: boolean; extentMm: number[]; backwardFraction: number; angles: number[]; intensity: number[]; spectrum?: { type: string; [k: string]: unknown } }>("/api/library/rays", {
+    request<RayImportInfo>("/api/library/rays", {
       method: "POST",
       headers: { "Content-Type": "text/plain" },
       body: await file.arrayBuffer(),

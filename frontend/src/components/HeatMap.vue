@@ -3,6 +3,7 @@
     <div class="hm-title" v-if="title">
       <span>{{ title }}</span>
       <span class="muted small hover">{{ hoverText }}</span>
+      <button v-if="marks.length" type="button" class="hm-clear" title="Remove the markers from this map" @click="marks = []">Clear markers ({{ marks.length }})</button>
     </div>
     <div class="hm-row">
       <div
@@ -14,6 +15,7 @@
         @mousedown="onDown"
         :class="{ 'region-tool': !!regionTool }"
         @dblclick="onDouble"
+        @click="onClick"
       >
         <canvas ref="canvas" class="hm-canvas" :class="{ crisp }" />
         <svg v-if="axes" class="hm-axes" viewBox="0 0 44 44" aria-hidden="true">
@@ -31,6 +33,10 @@
         </svg>
         <div v-for="(h, i) in hotspots" :key="i" class="hm-marker" :style="{ left: h.u * 100 + '%', top: (1 - h.v) * 100 + '%' }" :title="`Hotspot ${h.ratio.toFixed(2)}x average`">
           <span>{{ h.ratio.toFixed(1) }}×</span>
+        </div>
+        <div v-for="(m, i) in markReadouts" :key="'mk' + i" class="hm-mark" :class="{ left: m.x > 0.65 }" :style="{ left: m.x * 100 + '%', top: (1 - m.y) * 100 + '%' }">
+          <i class="hm-mark-dot" />
+          <span class="hm-mark-label">{{ m.text }}</span>
         </div>
         <div v-if="roiRect" class="hm-roi" :style="roiRect" />
         <div v-if="dragRect" class="hm-roi drag" :style="dragRect" />
@@ -84,6 +90,46 @@ const draftPoints = computed(() => (draft.value.length >= 2 ? toSvg(draft.value)
 function onDouble() {
   if (props.regionTool) emit("region", null);
   else emit("roi", null);
+}
+
+// ── value markers: a click on the map puts a dot with the value there (for screenshots); a click on a dot takes it away ──
+const marks = ref<{ u: number; v: number }[]>([]);
+/** Set after a drag (a box or outline was drawn) so that the click that ends it does not also place a marker. */
+let justDragged = false;
+function markDrag() {
+  justDragged = true;
+  setTimeout(() => (justDragged = false), 0);
+}
+function sampleAt(u: number, v: number): number | null {
+  const nv = props.values.length;
+  const nu = props.values[0]?.length ?? 0;
+  if (!nu) return null;
+  const ix = Math.min(Math.max(Math.floor(u * nu), 0), nu - 1);
+  const iy = Math.min(Math.max(Math.floor(v * nv), 0), nv - 1);
+  if (props.valid && !props.valid[iy]?.[ix]) return null;
+  const x = props.values[iy]?.[ix];
+  return typeof x === "number" && Number.isFinite(x) ? x : null;
+}
+const markReadouts = computed(() =>
+  marks.value.map((m) => {
+    const x = sampleAt(m.u, m.v);
+    return { x: m.u, y: m.v, text: x === null ? "no data" : `${fmtNum(x)}${props.unit ? " " + props.unit : ""}` };
+  }),
+);
+function onClick(e: MouseEvent) {
+  if (justDragged || props.regionTool || e.button !== 0 || !box.value) return;
+  const f = frac(e);
+  const rect = box.value.getBoundingClientRect();
+  const u = f.x;
+  const v = 1 - f.y;
+  // a click on an existing dot (within 10 px) removes it
+  const hit = marks.value.findIndex((m) => Math.hypot((m.u - u) * rect.width, (m.v - v) * rect.height) < 10);
+  if (hit >= 0) {
+    marks.value = marks.value.filter((_, i) => i !== hit);
+    return;
+  }
+  if (sampleAt(u, v) === null) return;
+  marks.value = [...marks.value, { u, v }];
 }
 
 const canvas = ref<HTMLCanvasElement | null>(null);
@@ -150,6 +196,7 @@ function onRegionDown(e: MouseEvent) {
     move(ev);
     const pts = draft.value;
     draft.value = [];
+    markDrag();
     if (tool === "box") {
       const b = pts[2];
       if (!b || Math.abs(a.x - b.x) < 0.01 || Math.abs(a.y - b.y) < 0.01) return;
@@ -184,8 +231,19 @@ function onDown(e: MouseEvent) {
     if (!a) return;
     const b = frac(ev);
     if (Math.abs(a.x - b.x) < 0.01 || Math.abs(a.y - b.y) < 0.01) return;
+    markDrag();
     emit("roi", [Math.min(a.x, b.x), 1 - Math.max(a.y, b.y), Math.max(a.x, b.x), 1 - Math.min(a.y, b.y)]);
   };
   window.addEventListener("mouseup", up);
 }
 </script>
+
+<style scoped>
+.hm-box { cursor: crosshair; }
+.hm-clear { margin-left: auto; padding: 1px 8px; border: 1px solid var(--neutral-5, #bbb); border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: 0.72rem; cursor: pointer; }
+.hm-clear:hover { background: var(--neutral-3, #eee); }
+.hm-mark { position: absolute; width: 0; height: 0; pointer-events: none; z-index: 5; }
+.hm-mark-dot { position: absolute; left: -5px; top: -5px; width: 10px; height: 10px; border-radius: 50%; background: #fff; border: 2px solid #111; box-sizing: border-box; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.8); }
+.hm-mark-label { position: absolute; left: 9px; top: -22px; padding: 1px 6px; font-size: 0.75rem; font-weight: 400; white-space: nowrap; color: #fff; background: rgba(17, 17, 17, 0.85); border-radius: 4px; }
+.hm-mark.left .hm-mark-label { left: auto; right: 9px; }
+</style>

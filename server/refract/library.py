@@ -179,6 +179,12 @@ BUILTIN_MATERIALS: dict[str, dict] = {
             "Estimate: white legend ink printed over the board, matte, diffuse about 0.80. For a partly printed board use an area "
             "weighted value, for example green mask 0.12 with 30 % silkscreen at 0.80 gives about 0.32 (duplicate this entry and set Rd).",
         ),
+        _surface(
+            "aluminium_pvd", "Aluminium, PVD reflector (R 0.92)", 0.0, 0.92, 0.02, "#c8ccd0",
+            "Supplier claim: 92 % reflectivity, treated as fully specular (typical PVD aluminium on a lacquered, smooth substrate "
+            "reads 0.88 to 0.92). Gloss lobe sigma 0.02 stands in for slight surface waviness; set a texture finish or raise sigma "
+            "if the part looks less sharp, and lower Rs if a measurement comes in under the claim.",
+        ),
         _surface("opaque_white", "Opaque plastic, white (ABS / PC)", 0.85, 0.04, 0.03, None, _PLASTIC_NOTE),
         _surface("opaque_light_grey", "Opaque plastic, light grey", 0.55, 0.04, 0.03, None, _PLASTIC_NOTE),
         _surface("opaque_dark_grey", "Opaque plastic, dark grey", 0.15, 0.04, 0.03, "#6b6b6b", _PLASTIC_NOTE),
@@ -245,6 +251,7 @@ BUILTIN_FINISHES: dict[str, dict] = {
         {"id": "white_pet", "name": "White PET reflector (R 0.95)", "type": "opaque", "rdiff": 0.95, "rspec": 0.0, "sigma": 0.0},
         {"id": "grey_diffuse", "name": "Grey diffuse (R 0.50)", "type": "opaque", "rdiff": 0.50, "rspec": 0.0, "sigma": 0.0},
         {"id": "mirror", "name": "Mirror / metallised (R 0.92)", "type": "opaque", "rdiff": 0.0, "rspec": 0.92, "sigma": 0.0},
+        {"id": "pvd_aluminium", "name": "PVD aluminium (R 0.92, sigma 0.02)", "type": "opaque", "rdiff": 0.0, "rspec": 0.92, "sigma": 0.02},
         {"id": "satin_metal", "name": "Satin metal (R 0.80, sigma 0.15)", "type": "opaque", "rdiff": 0.0, "rspec": 0.80, "sigma": 0.15},
         {"id": "led_package", "name": "LED package / PCB solder mask (R 0.60)", "type": "opaque", "rdiff": 0.60, "rspec": 0.0, "sigma": 0.0},
         {"id": "black", "name": "Black absorber", "type": "opaque", "rdiff": 0.0, "rspec": 0.0, "sigma": 0.0},
@@ -457,6 +464,30 @@ BUILTIN_LEDS: dict[str, dict] = {
                 "with flux = 2 pi I / (m + 1) = 3.48 x I for that pattern. Real parts vary by about +/-40 % in flux per channel (binning "
                 "codes P to T), so measure or bin-select a lot before trusting absolute levels. Also estimated: the size of the lit "
                 "window (1.5 x 1.5 mm) as the outline drawing could not be read."
+            ),
+        },
+        {
+            "id": "cree_xlamp_xp_l2_w3",
+            "name": "Cree XLamp XP-L2 white, 571 lm, 125 deg (estimate)",
+            "channels": [
+                {
+                    "id": "W",
+                    "name": "White",
+                    "flux_lm": 571.0,
+                    "spectrum": {"type": "phosphor_white", "cct": 5000},
+                    "pattern": {"type": "half_angle", "half_angle_deg": 62.5},
+                }
+            ],
+            "emitter": {"shape": "rect", "size": [2.0, 2.0]},
+            "notes": (
+                "Cree XLamp XP-L2 (3.45 x 3.45 mm package), flux bin W3. Estimated from the datasheet; Cree publishes no .ray file "
+                "(only ProSource .rsmx models, 3146 White 830 and 3147 White 850). Flux 571 lm is the typical at 1050 mA and 25 C "
+                "junction (the bin minimum is 520 lm at 85 C, which is nearer a hot torch: set Flux to about 520 for that, and "
+                "scale down further for a lower drive current). Pattern: viewing angle 125 deg (FWHM) gives a half-intensity angle "
+                "of 62.5 deg (cos^m, m about 0.88, close to Lambertian). CCT 5000 K is an assumption, as the part number does not "
+                "give it (the family spans 2700 to 7000 K): change it to match the bin. Lit area 2.0 x 2.0 mm is also estimated "
+                "from the package, so check against the outline drawing. Import a ray file exported from ProSource to replace "
+                "this with measured rays."
             ),
         },
     ]

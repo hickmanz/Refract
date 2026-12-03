@@ -597,19 +597,25 @@ def get_library() -> dict:
 
 @app.post("/api/library/rays")
 async def import_ray_file(request: Request) -> dict:
-    """Import a text ray list (x y z l m n flux [wavelength]); returns a source description for an LED channel."""
+    """Import a text ray list (x y z l m n flux [wavelength]) or a LightTools binary ray file (LTRF);
+    returns a source description for an LED channel."""
     from .engine import rayfile
 
     raw = await request.body()
     if len(raw) > 300 * 1024 * 1024:
         raise HTTPException(413, "The ray file is larger than 300 MB")
+    if rayfile.is_lighttools_binary(raw):
+        try:
+            return rayfile.import_lighttools(raw)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         try:
             text = raw.decode("utf-16")
         except UnicodeDecodeError:
-            raise HTTPException(400, "This is not a text ray list. Binary or XML ray files need to be exported to text first (x y z l m n flux [wavelength]).")
+            raise HTTPException(400, "This is not a text ray list or a LightTools binary ray file. Other binary or XML ray files need to be exported to text first (x y z l m n flux [wavelength]).")
     try:
         return rayfile.import_text(text)
     except ValueError as exc:
@@ -706,9 +712,22 @@ def put_variant_setup(pid: str, vid: str, setup: dict) -> dict:
     return setup
 
 
+def _channel_source_doc(setup: dict, library: dict, src) -> dict | None:
+    """The ``source`` entry (measured ray set) of the library channel behind a traced channel source."""
+    for led in setup.get("leds", []):
+        if str(led.get("id") or led.get("name")) == src.led_id:
+            model = library["leds"].get(led.get("model")) or {}
+            for ch in model.get("channels", []):
+                if str(ch.get("id")) == src.channel_id:
+                    return ch.get("source")
+    return None
+
+
 def _preflight(rid: str, setup: dict, library: dict) -> dict:
     """Build the scene and sources without tracing; raises HTTPException(400) for setup problems."""
-    from .engine import sources
+    import numpy as np
+
+    from .engine import sources, spectral
     from .engine.scene import build_scene
     from .optical_mesh import load_optical
 
@@ -734,8 +753,12 @@ def _preflight(rid: str, setup: dict, library: dict) -> dict:
             for d in scene.detectors
         ],
         "channels": [
-            {"key": s.key, "led": s.led_name, "channel": s.channel_name, "fluxLm": s.flux_lm, "origin": s.origin.tolist(), "axis": s.axis.tolist(), "startBody": s.start_body,
-             "ex": s.ex.tolist(), "ey": s.ey.tolist(), "size": sources.emitter_extent(s)}
+            {"key": s.key, "led": s.led_name, "ledId": s.led_id, "channel": s.channel_name, "channelId": s.channel_id, "fluxLm": s.flux_lm,
+             "origin": s.origin.tolist(), "axis": s.axis.tolist(), "startBody": s.start_body,
+             "ex": s.ex.tolist(), "ey": s.ey.tolist(), "size": sources.emitter_extent(s),
+             "faceCenter": (s.base_origin if s.base_origin is not None else s.origin).tolist(),
+             "peakNm": float(spectral.LAM[int(np.argmax(s.spec))]),
+             "marker": sources.source_marker(s, _channel_source_doc(setup, library, s))}
             for s in srcs
         ],
         "triangles": int(len(scene.T)),

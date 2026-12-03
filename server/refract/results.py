@@ -398,7 +398,7 @@ class RunData:
             # appearance image: exposure so that the 98th percentile luminance is white
             yv = ex[..., 1][mask]
             white = float(np.percentile(yv, 98)) if yv.size else 1.0
-            rgb = spectral.xyz_to_srgb(ex, white_y=white if white > 0 else None)
+            rgb = spectral.xyz_to_srgb(ex, white_y=white if white > 0 else None, adapt_white=xyz_sum)
             rgb = np.where((area > 0)[..., None], rgb, 0.0)
             res["appearance"] = (np.round(rgb * 255)).astype(int).tolist()
         else:
