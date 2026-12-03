@@ -180,3 +180,18 @@ def test_hidden_exit_surfaces_are_dark_and_leave_the_exposure(monkeypatch):
     with pytest.raises(ValueError, match="switched off"):
         mx.exit_maps("r", "x", "s", 0.0, hidden=(0, 1))
     assert mx.hidden_exits({"hidden_exits": [1, 1, 0]}) == (0, 1) and mx.hidden_exits({}) == ()
+
+
+def test_flat_exit_is_drawn_along_its_stored_normal_whatever_else_is_in_the_model():
+    from types import SimpleNamespace as NS
+
+    from refract.render import mitsuba_export as mx
+
+    # a small clear part near z = 0 and a big wall far above it: the middle of the whole model lies in front of the exit
+    V = np.array([[-10, -10, 0], [10, -10, 0], [0, 10, 0], [-1000, -1000, 3000], [1000, -1000, 3000], [0, 1000, 3000]], dtype=float)
+    scene = NS(V=V, T=np.array([[0, 1, 2], [3, 4, 5]]), tri_body=np.array([0, 1]), bodies=[{"transparent": True}, {"transparent": False}])
+    corners = np.array([[-5, -5, -0.5], [5, -5, -0.5], [5, 5, -0.5], [-5, 5, -0.5]], dtype=float)
+    det = NS(kind="exit", mode=0, n=np.array([0.0, 0.0, 1.0]), corners=corners)
+    assert np.allclose(mx.detector_normal(scene, det), [0, 0, 1])
+    det.mode = 1  # unwrapped: judged against the clear parts only, so the wall does not matter either
+    assert np.allclose(mx.detector_normal(scene, det), [0, 0, -1])  # (centroid lies below the clear part's middle: it faces down)

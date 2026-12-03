@@ -356,7 +356,13 @@ def detector_normal(scene: Scene, det) -> np.ndarray:
     n = det.n / np.linalg.norm(det.n)
     if det.kind == "receiver":
         return n
-    mid = 0.5 * (scene.V.min(axis=0) + scene.V.max(axis=0))
+    if det.mode == 0:
+        return n  # a flat exit: the engine counts light as leaving along this normal, so it is the side to draw (whatever else is in the model)
+    # an unwrapped surface: face away from the middle of the transparent parts (a wall or table elsewhere in the model must not move it)
+    glass = [bi for bi, b in enumerate(scene.bodies) if b["transparent"]]
+    sel = np.isin(scene.tri_body, glass) if glass else np.ones(len(scene.T), dtype=bool)
+    pts = scene.V[np.unique(scene.T[sel])] if sel.any() else scene.V
+    mid = 0.5 * (pts.min(axis=0) + pts.max(axis=0))
     return -n if float(np.dot(n, det.corners.mean(axis=0) - mid)) < 0 else n
 
 
