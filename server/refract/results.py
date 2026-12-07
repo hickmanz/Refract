@@ -520,14 +520,30 @@ class RunData:
         u /= max(np.linalg.norm(u), 1e-12)
         v = np.cross(n, u)
         ext = det["ext"]
+        g_surface, n_s, u_s, v_s = g, n, u, v  # the tally is in the surface's own frame
+        aim = np.array(det["aim"], dtype=float) if det.get("aim") is not None else None
+        aimed = None
+        if aim is not None and float(np.dot(aim, n)) < 1.0 - 1e-9:
+            # re-aim: measure everything from the viewing direction instead of the normal (the intensity is resampled, so no new run is needed)
+            n = aim / np.linalg.norm(aim)
+            u = u_s - np.dot(u_s, n) * n
+            if np.linalg.norm(u) < 1e-6:
+                u = v_s - np.dot(v_s, n) * n
+            u /= max(np.linalg.norm(u), 1e-12)
+            v = np.cross(n, u)
+            g = _reaim(g_surface, n_s, u_s, v_s, n, u, v)
+            aimed = {"elevationDeg": _f(float(np.degrees(np.arcsin(np.clip(np.dot(n, n_s), -1, 1)))), 2), "azimuthDeg": _f(float(np.degrees(np.arctan2(np.dot(n, v_s), np.dot(n, u_s))) % 360.0), 2)}
+            if g.sum() <= 0:
+                return {"polar": None}
         centre = np.array(det["origin"], dtype=float) + np.array(det["u"]) * 0.5 * (ext[0] + ext[1]) + np.array(det["v"]) * 0.5 * (ext[2] + ext[3])
         th = (np.arange(nqt) + 0.5) * (0.5 * np.pi / nqt)
         ph = (np.arange(naz) + 0.5) * (2.0 * np.pi / naz)
         vec = np.stack([np.outer(np.sin(th), np.cos(ph)), np.outer(np.sin(th), np.sin(ph)), np.outer(np.cos(th), np.ones(naz))], axis=-1)
-        mean = (vec * g[..., None]).sum(axis=(0, 1)) / g.sum()
-        mean_polar = float(np.degrees(np.arccos(np.clip(mean[2] / max(np.linalg.norm(mean), 1e-12), -1, 1))))
-        mean_az = float(np.degrees(np.arctan2(mean[1], mean[0])) % 360.0)
-        world_mean = mean[0] * u + mean[1] * v + mean[2] * n
+        mean = (vec * g_surface[..., None]).sum(axis=(0, 1)) / g_surface.sum()  # the true mean of all the light, in the surface frame
+        world_mean = mean[0] * u_s + mean[1] * v_s + mean[2] * n_s
+        wl = max(float(np.linalg.norm(world_mean)), 1e-12)
+        mean_polar = float(np.degrees(np.arccos(np.clip(np.dot(world_mean, n) / wl, -1, 1))))
+        mean_az = float(np.degrees(np.arctan2(np.dot(world_mean, v), np.dot(world_mean, u))) % 360.0)
         targets = []
         for j, o in enumerate(self.scene["detectors"]):
             if j == k:
@@ -557,6 +573,7 @@ class RunData:
             "frame": {"origin": _arr(centre, 3), "u": _arr(u, 6), "v": _arr(v, 6), "n": _arr(n, 6)},
             "meanBeam": {"polarDeg": _f(mean_polar, 2), "azimuthDeg": _f(mean_az, 2), "dir": _arr(world_mean / max(np.linalg.norm(world_mean), 1e-12), 5)},
             "targets": targets,
+            "aimed": aimed,
         }
 
     # -- summary for lists ---------------------------------------------------------------------------------
@@ -585,6 +602,32 @@ class RunData:
             loss = [{"name": l["name"], "kind": l["kind"], "fraction": l["fraction"]} for l in r["loss"]]
             out["states"].append({"id": s["id"], "name": s["name"], "emittedLm": r["emitted"]["lm"], "detectors": dets, "loss": loss})
         return out
+
+
+def _reaim(g: np.ndarray, n0, u0, v0, n1, u1, v1) -> np.ndarray:
+    """Flux per (polar, azimuth) bin about the axis n1 from the same flux about n0 (both frames orthonormal, world vectors).
+    Intensity (flux per solid angle) is interpolated, so the flux of each new bin is its intensity times its own solid angle.
+    Directions behind the surface (more than 90 deg from n0) carry no light."""
+    nqt, naz = g.shape
+    edges = np.linspace(0.0, 0.5 * np.pi, nqt + 1)
+    solid = (2.0 * np.pi / naz) * (np.cos(edges[:-1]) - np.cos(edges[1:]))  # sr per bin of each polar ring
+    inten = g / solid[:, None]
+    th = (np.arange(nqt) + 0.5) * (0.5 * np.pi / nqt)
+    ph = (np.arange(naz) + 0.5) * (2.0 * np.pi / naz)
+    d = (np.outer(np.sin(th), np.cos(ph))[..., None] * u1 + np.outer(np.sin(th), np.sin(ph))[..., None] * v1 + np.outer(np.cos(th), np.ones(naz))[..., None] * n1)
+    lz = d @ n0
+    th0 = np.arccos(np.clip(lz, -1.0, 1.0))
+    ph0 = np.arctan2(d @ v0, d @ u0) % (2.0 * np.pi)
+    fi = np.clip(th0 / (0.5 * np.pi / nqt) - 0.5, 0.0, nqt - 1.0)
+    fj = ph0 / (2.0 * np.pi / naz) - 0.5
+    i0 = np.floor(fi).astype(int)
+    i1 = np.minimum(i0 + 1, nqt - 1)
+    j0 = np.floor(fj).astype(int)
+    tj, ti = fj - j0, fi - i0
+    j0, j1 = j0 % naz, (j0 + 1) % naz
+    val = (inten[i0, j0] * (1 - tj) + inten[i0, j1] * tj) * (1 - ti) + (inten[i1, j0] * (1 - tj) + inten[i1, j1] * tj) * ti
+    val = np.where(lz > 0.0, val, 0.0)
+    return val * solid[:, None]
 
 
 def _smooth(a: np.ndarray, valid: np.ndarray, sigma: float) -> np.ndarray:

@@ -384,6 +384,47 @@ BUILTIN_LEDS: dict[str, dict] = {
             ),
         },
         {
+            "id": "osram_krtbeilq51_3a",
+            "name": "ams OSRAM KRTBEILQ51.3A-5B5C-0112-0-R18 RGB (1.6 x 1.6 mm, clear silicone, 120 deg)",
+            "channels": [
+                {
+                    "id": "R",
+                    "name": "Red (20 mA)",
+                    "flux_lm": 2.59,
+                    "spectrum": {"type": "gaussian", "peak": 630, "fwhm": 13},
+                    "pattern": _lambertian_pattern(1.0),
+                },
+                {
+                    "id": "G",
+                    "name": "True green (20 mA)",
+                    "flux_lm": 4.48,
+                    "spectrum": {"type": "gaussian", "peak": 519, "fwhm": 25},
+                    "pattern": _lambertian_pattern(1.0),
+                },
+                {
+                    "id": "B",
+                    "name": "Blue (10 mA)",
+                    "flux_lm": 0.41,
+                    "spectrum": {"type": "gaussian", "peak": 468, "fwhm": 16},
+                    "pattern": _lambertian_pattern(1.0),
+                },
+            ],
+            # Estimate: the outline drawing is not available as text. The clear-silicone package is 1.6 x 1.6 mm, so the lit
+            # area is taken a little smaller than the body.
+            "emitter": {"shape": "rect", "size": [1.4, 1.4]},
+            "notes": (
+                "ams OSRAM KRTBEILQ51.3A datasheet v1.3 (white-binned RGB, 4-pin SMD, clear silicone casting, common anode). "
+                "Drive level 1.0 = the datasheet test currents (R 20 mA / G 20 mA / B 10 mA; absolute maximum 30 mA per chip). "
+                "From the datasheet: peak wavelengths 630 / 519 / 468 nm, spectral bandwidth 13 / 25 / 16 nm (modelled as "
+                "Gaussians), Lambertian 120 deg emission. Estimated: the datasheet gives one luminous intensity for all chips "
+                "lit together (brightness groups 5B-5C, 1800-3150 mcd). The geometric middle of that range (2381 mcd, flux = "
+                "pi x I = 7.5 lm) is split over the channels so that the mix lands on x 0.35, y 0.33 (a point inside the white "
+                "chromaticity groups), which gives about 35 / 60 / 5 % of the flux in R / G / B. Also estimated: the size of the "
+                "lit window. Real parts vary with the brightness (+/-11 % test tolerance) and chromaticity bin: measure or "
+                "bin-select one lot before trusting absolute levels."
+            ),
+        },
+        {
             "id": "cree_qls6b_fkw_cnsnsf043",
             "name": "Cree LED QLS6B-FKW-CNSNSF043 RGB (PLCC6, 4.7 x 1.3 mm, 120 deg)",
             "channels": [

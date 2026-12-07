@@ -314,7 +314,7 @@ export interface CheckResult {
   ok: boolean;
   warnings: string[];
   bodies: { path: string; material: string | null; finish: string; transparent: boolean }[];
-  detectors: { id: string; name: string; nu: number; nv: number; areaMm2: number; corners: number[][]; n: number[]; kind?: "exit" | "receiver"; view?: number[]; origin?: number[] }[];
+  detectors: { id: string; name: string; nu: number; nv: number; areaMm2: number; corners: number[][]; n: number[]; kind?: "exit" | "receiver"; view?: number[]; aim?: number[] | null; origin?: number[]; u?: number[]; v?: number[] }[];
   channels: {
     key: string;
     led: string;
@@ -551,6 +551,8 @@ export interface LedResult {
 export interface DetectorResult {
   id: string;
   name: string;
+  /** Exit surface that lets the light go on after it is counted. */
+  through?: boolean;
   nu: number;
   nv: number;
   areaMm2: number;
@@ -627,7 +629,7 @@ export interface StateResult {
 }
 export interface RunScene {
   bodies: { index: number; path: string; name: string; material: string | null; finish: string; transparent: boolean }[];
-  detectors: { id: string; name: string; origin: number[]; u: number[]; v: number[]; n: number[]; ext: number[]; nu: number; nv: number; corners: number[][]; cone_deg: number; area_total: number; mode?: number; kind?: "exit" | "receiver"; view?: number[]; view_cos?: number; mesh?: { positions: number[]; normals: number[]; uv: number[] } }[];
+  detectors: { id: string; name: string; origin: number[]; u: number[]; v: number[]; n: number[]; ext: number[]; nu: number; nv: number; corners: number[][]; cone_deg: number; area_total: number; mode?: number; kind?: "exit" | "receiver"; view?: number[]; aim?: number[]; view_cos?: number; mesh?: { positions: number[]; normals: number[]; uv: number[] } }[];
   channels: StateResult["channels"];
   states: { id: string; name: string; drive: Record<string, number> }[];
   warnings: string[];

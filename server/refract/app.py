@@ -761,7 +761,7 @@ def _preflight(rid: str, setup: dict, library: dict) -> dict:
         ],
         "detectors": [
             {"id": d.id, "name": d.name, "nu": int(d.nu), "nv": int(d.nv), "areaMm2": float(d.area_total), "corners": d.corners.tolist(), "n": d.n.tolist(),
-             "kind": d.kind, "through": d.through, "view": (d.view if d.view is not None else d.n).tolist(), "origin": d.origin.tolist()}
+             "kind": d.kind, "through": d.through, "view": (d.view if d.view is not None else d.n).tolist(), "aim": d.aim.tolist() if d.aim is not None else None, "origin": d.origin.tolist(), "u": d.u.tolist(), "v": d.v.tolist()}
             for d in scene.detectors
         ],
         "channels": [

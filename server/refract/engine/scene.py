@@ -144,6 +144,7 @@ class Detector:
     mesh: dict | None = None  # overlay mesh (positions, normals, uv in 0..1) when unwrapped
     through: bool = False  # exit surface that only measures the light leaving through it: the light goes on (to a table, a second surface ...)
     kind: str = "exit"  # "exit": light leaving a transmissive part through the faces; "receiver": light arriving on (and reflected by) the faces
+    aim: np.ndarray | None = None  # exit surface: the direction it is meant to be looked at (view elevation / azimuth); the angle views are measured from it
     view: np.ndarray | None = None  # receiver: unit vector from the surface towards the viewer (the axis of the viewing cone); exit: the normal
 
     @property
@@ -361,6 +362,19 @@ def _fit_detector(
                 f"Detector {name}: the viewing cone ({cone:g} deg) reaches below the surface at an elevation of {el_deg:.0f} deg; "
                 "luminance is only exact when the whole cone is above the surface. Use a smaller cone or a higher view elevation."
             )
+    aim = None
+    def _num(key: str, default: float) -> float:
+        try:
+            return float(det_doc.get(key, default))
+        except (TypeError, ValueError):
+            return default
+
+    if kind == "exit" and abs(_num("view_el", 90.0) - 90.0) > 1e-9:
+        # the direction the exit surface is looked at from (same convention as a receiver's viewer; 90 = the normal)
+        el = math.radians(float(np.clip(_num("view_el", 90.0), 5.0, 175.0)))
+        az = math.radians(_num("view_az", 0.0))
+        aim = math.cos(el) * (math.cos(az) * u + math.sin(az) * v) + math.sin(el) * n
+        aim = aim / np.linalg.norm(aim)
     return Detector(
         id=str(det_doc.get("id", f"det{index}")),
         name=str(det_doc.get("name", f"Detector {index + 1}")),
@@ -383,6 +397,7 @@ def _fit_detector(
         kind=kind,
         through=kind == "exit" and bool(det_doc.get("pass_through", False)),
         view=view,
+        aim=aim,
     )
 
 

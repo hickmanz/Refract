@@ -165,8 +165,8 @@
       <!-- where did the light go -->
       <section class="res-card">
         <div class="hm-title"><span>Where the light goes (share of emitted flux)</span></div>
-        <LossBar :items="result.loss" />
-        <p class="muted small">Absorption in the light pipe is split into volume (material) and surface losses. “Escaped” leaves through any other surface, e.g. the open sides.</p>
+        <LossBar :items="result.loss" :pass-through="result.detectors.some((d) => d.through)" :through-exit="result.detectors.filter((d) => d.through && d.kind !== 'receiver').reduce((a, d) => a + d.efficiency, 0)" />
+        <p class="muted small">“Escaped” leaves through any surface that is not an exit surface, e.g. the open sides or the far end.</p>
       </section>
 
       <PartsInfoCard :run-id="runId" :state="stateId" />

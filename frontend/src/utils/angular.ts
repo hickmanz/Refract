@@ -24,6 +24,8 @@ export interface AngularData {
   duvFromNormal: number[] | null;
   polar?: PolarGrid | null;
   frame?: { origin: number[]; u: number[]; v: number[]; n: number[] };
+  /** Set when the angles are measured from a viewing direction instead of the surface normal. */
+  aimed?: { elevationDeg: number; azimuthDeg: number } | null;
   meanBeam?: { polarDeg: number; azimuthDeg: number; dir: number[] };
   targets?: AngularTarget[];
 }

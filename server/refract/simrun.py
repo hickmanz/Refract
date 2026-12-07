@@ -111,6 +111,7 @@ def run_simulation(rid: str, runid: str, progress: Callable[[str, float], None])
                 "area_total": float(d.area_total), "corners": d.corners.tolist(),
                 "mode": int(d.mode), **({"mesh": d.mesh} if d.mesh else {}),
                 "kind": d.kind, "through": d.through, "view": d.view.tolist() if d.view is not None else d.n.tolist(), "view_cos": d.view_cos,
+                **({"aim": d.aim.tolist()} if d.aim is not None else {}),
             }
             for d in scene.detectors
         ],

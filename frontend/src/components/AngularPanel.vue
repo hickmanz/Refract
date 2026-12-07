@@ -56,7 +56,8 @@
       </tbody>
     </table></PopOut>
     <p v-if="aimedRows.length" class="muted small">Light aimed at: the part of the exit light that leaves in the directions another surface covers, seen from the middle of the exit (it ignores anything in between and later bounces).</p>
-    <p v-if="beamLines.length" class="muted small"><template v-for="b in beamLines" :key="b.key"><b :style="{ color: b.color }">{{ b.label }}</b>: the average direction of the light is {{ b.polar.toFixed(1) }}° from the normal<template v-if="b.polar > 1"> toward {{ b.az.toFixed(0) }}°</template>. </template></p>
+    <p v-if="beamLines.some((b) => b.aimed)" class="muted small">Angles are measured from the view direction set on the exit surface (view elevation / azimuth), not from its normal. Light that would leave behind the surface is not shown.</p>
+    <p v-if="beamLines.length" class="muted small"><template v-for="b in beamLines" :key="b.key"><b :style="{ color: b.color }">{{ b.label }}</b>: the average direction of the light is {{ b.polar.toFixed(1) }}° from the {{ b.aimed ? "view direction" : "normal" }}<template v-if="b.polar > 1"> toward {{ b.az.toFixed(0) }}°</template>. </template></p>
 
     <!-- the 3D view -->
     <div v-if="show3d && hasPlanes" class="ang-3d">
@@ -246,7 +247,7 @@ const aimedRows = computed(() => {
   return rows;
 });
 const beamLines = computed(() =>
-  polarItems.value.filter((it) => it.angular.meanBeam).map((it) => ({ key: it.key, label: it.label, color: it.color, polar: it.angular.meanBeam!.polarDeg, az: it.angular.meanBeam!.azimuthDeg })),
+  polarItems.value.filter((it) => it.angular.meanBeam).map((it) => ({ key: it.key, label: it.label, color: it.color, polar: it.angular.meanBeam!.polarDeg, az: it.angular.meanBeam!.azimuthDeg, aimed: !!it.angular.aimed })),
 );
 
 // -- light on planes -----------------------------------------------------------------------------------------------------------------

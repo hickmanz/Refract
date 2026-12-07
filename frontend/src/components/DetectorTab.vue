@@ -38,9 +38,19 @@
           <template v-if="det.type === 'receiver'">
             <label class="mini" title="Height of the viewer above the surface plane: 90 looks straight down at it, small angles look along it">
               <span>View elevation °</span>
-              <input v-model.number="det.view_el" type="number" min="5" max="90" step="5" placeholder="90" />
+              <input v-model.number="det.view_el" type="number" min="5" max="175" step="5" placeholder="90" />
             </label>
             <label class="mini" title="Direction of the viewer around the surface: 0 is along the red arrow of the map, 90 along the green one">
+              <span>View azimuth °</span>
+              <input v-model.number="det.view_az" type="number" min="-180" max="360" step="15" placeholder="0" />
+            </label>
+          </template>
+          <template v-else>
+            <label class="mini" title="The direction this surface is meant to be looked at from. 90 is straight along its normal. The beam angle views (cones, polar plots, light on planes) are measured from this direction.">
+              <span>View elevation °</span>
+              <input v-model.number="det.view_el" type="number" min="5" max="175" step="5" placeholder="90" />
+            </label>
+            <label class="mini" title="Direction of that view around the surface: 0 is along the red arrow of the map, 90 along the green one">
               <span>View azimuth °</span>
               <input v-model.number="det.view_az" type="number" min="-180" max="360" step="15" placeholder="0" />
             </label>

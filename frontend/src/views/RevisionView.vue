@@ -1579,6 +1579,7 @@ function drawAngleViews(ang: AngularData | undefined, diag: number) {
 }
 watch(angularView, refreshOverlay, { deep: true });
 watch(angleDet, refreshOverlay);
+watch(() => ws.setup.value?.detectors.map((d) => `${d.id}:${d.view_el}:${d.view_az}`).join("|"), () => tab.value === "detector" && refreshOverlay());
 
 const LED_COLORS = [0xf97316, 0x22c55e, 0x3b82f6, 0xe11d48, 0xa855f7, 0x14b8a6, 0xeab308];
 function refreshOverlay() {
@@ -1642,13 +1643,26 @@ function refreshOverlay() {
   if (tab.value === "detector") {
     const shown = drape.value && !liveOn && activeRun.value && runScene.value ? runScene.value.detectors : null;
     const src = shown ?? ws.check.value?.detectors ?? [];
+    // while editing, the direction follows the fields at once (the server check that follows only confirms it)
+    const liveView = (d: (typeof src)[number]): number[] | null | undefined => {
+      const sd = shown ? null : ws.setup.value?.detectors.find((x) => x.id === d.id);
+      if (!sd || !d.u || !d.v) return undefined;
+      const num = (x: unknown, def: number) => (typeof x === "number" && Number.isFinite(x) ? x : def);
+      const el = (Math.min(175, Math.max(5, num(sd.view_el, 90))) * Math.PI) / 180;
+      const az = (num(sd.view_az, 0) * Math.PI) / 180;
+      if (d.kind !== "receiver" && num(sd.view_el, 90) === 90) return null; // an exit looked at along its normal has no arrow
+      const w = [0, 1, 2].map((i) => Math.cos(el) * (Math.cos(az) * d.u![i] + Math.sin(az) * d.v![i]) + Math.sin(el) * d.n[i]);
+      const l = Math.hypot(w[0], w[1], w[2]) || 1;
+      return w.map((x) => x / l);
+    };
     const arrows = src
-      .filter((d) => d.kind === "receiver" && d.view && d.corners.length >= 4)
-      .map((d) => {
+      .map((d) => ({ d, lv: liveView(d) }))
+      .filter(({ d, lv }) => lv !== null && (lv || (d.kind === "receiver" ? d.view : d.aim)) && d.corners.length >= 4)
+      .map(({ d, lv }) => {
         const c = d.corners.map((p) => new THREE.Vector3(p[0], p[1], p[2]));
         const origin = d.origin ?? c.reduce((a, p) => a.add(p), new THREE.Vector3()).multiplyScalar(1 / c.length).toArray();
         const size = Math.max(c[1].distanceTo(c[0]), c[3].distanceTo(c[0])) * 0.6;
-        return { origin, view: d.view as number[], size: Math.max(size, diag * 0.05) };
+        return { origin, view: (lv ?? (d.kind === "receiver" ? d.view : d.aim)) as number[], size: Math.max(size, diag * 0.05) };
       });
     if (arrows.length) overlay.setViewArrows(arrows);
   }
