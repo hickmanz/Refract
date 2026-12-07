@@ -35,6 +35,37 @@ function lerp(stops: [number, number, number][], t: number): [number, number, nu
 export const turbo = (t: number) => lerp(TURBO, t);
 export const diverging = (t: number) => lerp(DIVERGING, t);
 
+/** Half-range of the perceptual scale, as a fraction of the mean (0.6x .. 1.4x), and the width of one colour band. */
+export const PERCEPTUAL_RANGE = 0.4;
+export const PERCEPTUAL_STEP = 0.05;
+
+/**
+ * Perceptual colour of a value `ratio` = value / mean: banded in 5 % steps, neutral grey within `band` of the mean,
+ * warm (yellow to dark red) above and cool (light to dark blue) below.
+ */
+export function perceptual(ratio: number, band: number): [number, number, number] {
+  const d = ratio - 1;
+  const q = Math.round(d / PERCEPTUAL_STEP) * PERCEPTUAL_STEP;
+  const a = Math.abs(q);
+  if (a <= band + 1e-9) return [196, 198, 202];
+  const t = Math.min((a - band) / Math.max(PERCEPTUAL_RANGE - band, 1e-6), 1);
+  const mix = (p: number[], r: number[]): [number, number, number] => [p[0] + (r[0] - p[0]) * t, p[1] + (r[1] - p[1]) * t, p[2] + (r[2] - p[2]) * t];
+  return q > 0 ? mix([252, 226, 70], [150, 8, 8]) : mix([120, 200, 245], [18, 36, 150]);
+}
+
+/** Vertical CSS gradient (top = +range) of the perceptual scale. */
+export function perceptualGradient(band: number): string {
+  const n = 80;
+  const parts: string[] = [];
+  for (let i = 0; i <= n; i++) {
+    const f = i / n; // 0 bottom .. 1 top
+    const ratio = 1 - PERCEPTUAL_RANGE + f * 2 * PERCEPTUAL_RANGE;
+    const c = perceptual(ratio, band).map(Math.round);
+    parts.push(`rgb(${c.join(",")}) ${(f * 100).toFixed(1)}%`);
+  }
+  return `linear-gradient(to top, ${parts.join(", ")})`;
+}
+
 export function cssGradient(kind: "turbo" | "diverging" = "turbo"): string {
   const stops = kind === "turbo" ? TURBO : DIVERGING;
   return `linear-gradient(to top, ${stops.map((s, i) => `rgb(${s.map((c) => Math.round(c * 255)).join(",")}) ${(i / (stops.length - 1)) * 100}%`).join(", ")})`;

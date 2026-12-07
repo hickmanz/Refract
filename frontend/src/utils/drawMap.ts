@@ -1,4 +1,4 @@
-import { diverging, turbo } from "./colormap";
+import { diverging, perceptual, turbo } from "./colormap";
 
 export interface DrawOptions {
   diverging?: boolean;
@@ -7,6 +7,8 @@ export interface DrawOptions {
   flipV?: boolean;
   /** draw these colours instead of a colour map (rows x cols x rgb 0..255) */
   rgb?: number[][][] | null;
+  /** colour by value / mean in perceptual bands (neutral within `band` of the mean) instead of 0..vmax */
+  perceptual?: { mean: number; band: number } | null;
 }
 
 export function drawMap(
@@ -41,6 +43,7 @@ export function drawMap(
       }
       let rgb: number[];
       if (opts.rgb) rgb = opts.rgb[y][x];
+      else if (opts.perceptual && opts.perceptual.mean > 0) rgb = perceptual(values[y][x] / opts.perceptual.mean, opts.perceptual.band);
       else {
         const val = values[y][x];
         const t = opts.log ? (Math.log10(Math.max(val, 1e-30)) - lo) / lspan : (val - vmin) / span;

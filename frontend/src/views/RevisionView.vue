@@ -385,6 +385,7 @@ import { useLivePreview } from "../composables/useLivePreview";
 import { isDark, toggleTheme, viewportBackground } from "../composables/useTheme";
 import { newId, partPattern, resolvePart, ruleFor, sigOf } from "../utils/setup";
 import { drawMap } from "../utils/drawMap";
+import { usePerceptual } from "../composables/usePerceptual";
 import { fluxInCone, intensityPlane, planeLux, planeSizeMm, type AngularData } from "../utils/angular";
 import { angularView } from "../composables/useAngularView";
 import { exitFrame } from "../utils/analysisText";
@@ -1465,11 +1466,14 @@ function onResultsLoaded(result: StateResult, detector: number, vmax: number) {
  * The colour scale of the map drawn on the model for detector `di` (0 up to `vmax`). The textures and the scale legend both take it
  * from here, so the legend always says what the colours mean. A footprint from the analysis replaces the exit map of its detector.
  */
+const { on: perceptualOn, band: perceptualBand } = usePerceptual();
+watch([perceptualOn, perceptualBand], () => refreshOverlay());
 function mapScaleOf(d: DetectorResult, di: number, part: ModelMap | null): MapScale {
   if (part && part.detector === di) return { label: part.label, vmax: part.vmax, unit: part.unit };
   const rcv = d.kind === "receiver";
   const what = d.quantity === "luminance" ? (rcv ? "Apparent luminance" : "Luminance") : rcv ? "Illuminance" : "Exitance";
-  return { label: `${what} - ${d.name}`, vmax: (d.stats.max ?? 1) * 1.02 || 1, unit: d.unit };
+  const pc = perceptualOn.value && (d.stats.mean ?? 0) > 0 ? { mean: d.stats.mean ?? 0, band: perceptualBand.value } : undefined;
+  return { label: `${what} - ${d.name}`, vmax: (d.stats.max ?? 1) * 1.02 || 1, unit: d.unit, perceptual: pc };
 }
 /** The scales of the maps on the model, for the legend (the opened run only; the live preview has no analysis panel). */
 const mapScales = computed<MapScale[]>(() => {
@@ -1621,7 +1625,7 @@ function refreshOverlay() {
       const canvas = document.createElement("canvas");
       const scale = mapScaleOf(d, di, part);
       if (part && part.detector === di) drawMap(canvas, part.values, null, 0, scale.vmax, { flipV: false });
-      else drawMap(canvas, d.map ?? d[d.quantity === "luminance" ? "luminance" : "exitance"], d.valid, 0, scale.vmax, { flipV: false });
+      else drawMap(canvas, d.map ?? d[d.quantity === "luminance" ? "luminance" : "exitance"], d.valid, 0, scale.vmax, { flipV: false, perceptual: scale.perceptual ?? null });
       maps.push({ id: d.id, corners: s.corners, normal: s.n, canvas, mesh: s.mesh });
     });
     overlay.setMaps(maps, Math.max(diag * 0.0006, 0.01));

@@ -134,6 +134,27 @@
       <hr class="modal-sep" />
 
       <section class="settings-section">
+        <h4>AI assistant (MCP)</h4>
+        <p class="muted small">
+          Lets an AI assistant (Cursor, Claude Desktop, …) read your runs and suggest design changes. There is nothing to switch on in
+          Refract: add the entry below to the assistant's MCP settings (Cursor: <code>~/.cursor/mcp.json</code>), then keep Refract
+          running while you chat. The assistant starts the connection itself and only talks to this app on your own computer.
+        </p>
+        <pre v-if="cfg?.mcp" class="update-notes">{{ cfg.mcp.json }}</pre>
+        <div class="modal-actions" style="justify-content: flex-start">
+          <button class="btn" :disabled="!cfg?.mcp" @click="copyMcp"><Copy :size="15" /> {{ mcpCopied ? "Copied" : "Copy MCP config" }}</button>
+        </div>
+        <p class="muted small">
+          The assistant works on its own copies of your setups ("AI: …" variants), never your own variants, and is meant to ask for your OK
+          before it starts a run.
+          <span v-if="cfg && !cfg.mcp.installed">This is a development copy: the paths above point at this source folder.</span>
+        </p>
+        <p v-if="mcpCopyError" class="small error">{{ mcpCopyError }}</p>
+      </section>
+
+      <hr class="modal-sep" />
+
+      <section class="settings-section">
         <h4>This app</h4>
         <p class="muted small">Refract version {{ cfg?.version }}.</p>
         <p v-if="cfg?.mode === 'window'" class="muted small">Close the window to quit the app.</p>
@@ -154,7 +175,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { AlertTriangle, Download, FolderOpen, Power, RefreshCw } from "lucide-vue-next";
+import { AlertTriangle, Copy, Download, FolderOpen, Power, RefreshCw } from "lucide-vue-next";
 import { api, type AppConfig, type UpdateSettings } from "../api";
 import { ACCENTS, accentId, setAccent, setThemeMode, themeMode, type ThemeMode } from "../composables/useTheme";
 import {
@@ -183,6 +204,20 @@ const busy = ref(false);
 const folderMsg = ref("");
 const folderOk = ref(false);
 const quitMsg = ref("");
+const mcpCopied = ref(false);
+const mcpCopyError = ref("");
+
+async function copyMcp() {
+  if (!cfg.value?.mcp) return;
+  mcpCopyError.value = "";
+  try {
+    await navigator.clipboard.writeText(cfg.value.mcp.json);
+    mcpCopied.value = true;
+    setTimeout(() => (mcpCopied.value = false), 2000);
+  } catch {
+    mcpCopyError.value = "Could not copy automatically. Select the text above and copy it by hand.";
+  }
+}
 
 const changed = computed(() => !!cfg.value && folder.value.trim() !== "" && folder.value.trim() !== cfg.value.dataDir);
 

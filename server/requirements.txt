@@ -9,5 +9,6 @@ embreex>=4.4
 trimesh>=4.0
 miepython>=2.5
 pillow>=10
+mcp>=1.12,<2  # AI assistant (MCP) server, python -m refract.mcp; the 2.x SDK renamed FastMCP
 pywebview>=5.3; sys_platform == "win32"
 mitsuba>=3.5  # optional: picture of the exit surface (Mitsuba 3 render)

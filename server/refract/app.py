@@ -1880,8 +1880,23 @@ def run_export(runid: str) -> Response:
 
 
 # -- settings: where the data lives --------------------------------------------------------
+def _mcp_client_config() -> dict:
+    """The ``mcpServers`` entry an AI client (Cursor, Claude Desktop, ...) needs to start Refract's MCP server.
+
+    Built from how this copy of the app runs, so the paths are right for the installed exe and for a source checkout.
+    The MCP server is a separate stdio process the client starts; it talks to this running app over localhost.
+    """
+    if procutil.is_frozen():
+        entry: dict = {"command": sys.executable, "args": ["--mcp"]}
+    else:
+        server_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        entry = {"command": sys.executable, "args": ["-m", "refract.mcp"], "env": {"PYTHONPATH": server_dir}}
+    return {"installed": procutil.is_frozen(), "json": json.dumps({"mcpServers": {"refract": entry}}, indent=2)}
+
+
 def _config_payload() -> dict:
     return {
+        "mcp": _mcp_client_config(),
         "dataDir": str(store.data_dir()),
         "configuredDir": store.configured_data_dir(),
         "defaultDir": str(store.default_data_dir()),
@@ -2016,6 +2031,15 @@ def quit_app() -> dict:
     return {"ok": True}
 
 
+from .routes_attrib import router as _attrib_router  # noqa: E402
+
+app.include_router(_attrib_router)  # (before the static catch-all below)
+
+app.include_router(__import__(__package__ + ".routes_digest", fromlist=["router"]).router)  # digest / estimate / compare-summary
+app.include_router(__import__(__package__ + ".routes_agent", fromlist=["router"]).router)  # AI design assistant: sandbox variants, plans, ledger
+app.include_router(__import__(__package__ + ".routes_layout", fromlist=["router"]).router)  # scene layout summary and geometry hints
+app.include_router(__import__(__package__ + ".routes_rayprofile", fromlist=["router"]).router)  # where along the design the light goes (replayed ray sample)
+app.include_router(__import__(__package__ + ".routes_view", fromlist=["router"]).router)  # server-side 3D snapshots (view.png / view-info)
 # -- static frontend ---------------------------------------------------------------------
 if FRONTEND_DIST.exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")

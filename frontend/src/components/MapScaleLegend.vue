@@ -2,7 +2,13 @@
   <div class="map-scale" role="img" aria-label="Colour scale of the map on the model">
     <div v-for="(s, i) in scales" :key="i" class="scale-row">
       <div class="scale-label" :title="s.label">{{ s.label }}</div>
-      <div class="ramp">
+      <div v-if="s.perceptual" class="ramp">
+        <span>-{{ PERCEPTUAL_RANGE * 100 }}%</span>
+        <i class="grad" :style="{ background: perceptualGradient(s.perceptual.band).replace('to top', 'to right') }" />
+        <span>+{{ PERCEPTUAL_RANGE * 100 }}% of mean</span>
+      </div>
+      <div v-if="s.perceptual" class="ramp">grey: within ±{{ Math.round(s.perceptual.band * 100) }}% of the mean, not noticeable</div>
+      <div v-else class="ramp">
         <span>0</span>
         <i class="grad" :style="{ background: gradient }" />
         <span>{{ fmtNum(s.vmax) }} {{ s.unit }}</span>
@@ -13,7 +19,7 @@
 
 <script setup lang="ts">
 import type { MapScale } from "../composables/useAnalysisView";
-import { cssGradient, fmtNum } from "../utils/colormap";
+import { cssGradient, fmtNum, perceptualGradient, PERCEPTUAL_RANGE } from "../utils/colormap";
 
 defineProps<{ scales: MapScale[] }>();
 const gradient = cssGradient("turbo").replace("to top", "to right");

@@ -55,6 +55,12 @@ def main() -> None:
 
         sys.exit(pick_folder((argv[1] if len(argv) > 1 else "") or None, argv[2] if len(argv) > 2 else None))
 
+    if argv[:1] == ["--mcp"]:  # MCP server on stdio for AI assistants (talks to the running app over localhost)
+        from .mcp.server import main as mcp_main
+
+        mcp_main()
+        return
+
     parser = argparse.ArgumentParser(description="Local LED light-pipe simulation tool")
     parser.add_argument("--port", type=int, default=8780)
     parser.add_argument("--host", default="127.0.0.1", help="Keep 127.0.0.1 to stay local-only")

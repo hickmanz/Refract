@@ -18,7 +18,7 @@ hiddenimports = []
 # OpenCASCADE bindings, the ray-tracing stack (numba + llvmlite, Embree, scipy), Mie scattering, the app window
 # (pywebview + WebView2 loader + .NET bridge).
 for pkg in ("OCP", "cadquery_ocp", "cadquery_ocp_proxy", "numba", "llvmlite", "embreex", "miepython", "trimesh",
-            "webview", "pythonnet", "clr_loader"):
+            "webview", "pythonnet", "clr_loader", "mcp"):
     try:
         d, b, h = collect_all(pkg)
     except Exception:

@@ -186,6 +186,17 @@ BUILTIN_MATERIALS: dict[str, dict] = {
             "if the part looks less sharp, and lower Rs if a measurement comes in under the claim.",
         ),
         _surface("opaque_white", "Opaque plastic, white (ABS / PC)", 0.85, 0.04, 0.03, None, _PLASTIC_NOTE),
+        _surface(
+            "opaque_white_polished", "Polished white plastic (high gloss, R about 0.91)", 0.86, 0.05, 0.01, None,
+            "Estimate: injection-moulded white plastic from a polished tool: diffuse about 0.86 plus a sharp gloss of about 0.05 "
+            "(Fresnel of a plastic, n about 1.5, a little higher at grazing angles). Total about 0.91. " + _PLASTIC_NOTE,
+        ),
+        _surface(
+            "white_reflector_polished", "White reflector plastic, polished (high-R grade, R about 0.97)", 0.93, 0.04, 0.01, None,
+            "Estimate for a high-reflectance white reflector compound with a polished surface: diffuse about 0.93 plus gloss 0.04, "
+            "total about 0.97. Replace Rd with the datasheet or measured total reflectance minus the gloss (a typical white PET film "
+            "reads 0.95 to 0.98). Not measured. " + _PLASTIC_NOTE,
+        ),
         _surface("opaque_light_grey", "Opaque plastic, light grey", 0.55, 0.04, 0.03, None, _PLASTIC_NOTE),
         _surface("opaque_dark_grey", "Opaque plastic, dark grey", 0.15, 0.04, 0.03, "#6b6b6b", _PLASTIC_NOTE),
         _surface("opaque_black", "Opaque plastic, black", 0.04, 0.04, 0.03, None, _PLASTIC_NOTE),

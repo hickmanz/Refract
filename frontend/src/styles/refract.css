@@ -514,6 +514,10 @@
   font-variant-numeric: tabular-nums;
   min-height: 90px;
 }
+.verdict { margin: 6px 0; padding: 6px 10px; border-radius: 6px; border-left: 4px solid var(--neutral-6, #999); font-size: 0.82rem; background: var(--neutral-2, rgba(128, 128, 128, 0.08)); }
+.verdict.good { border-left-color: #22c55e; }
+.verdict.ok { border-left-color: #eab308; }
+.verdict.bad { border-left-color: #ef4444; }
 .hm-bar { flex: 1; width: 14px; border-radius: 3px; border: 1px solid var(--neutral-4); }
 
 /* line charts */

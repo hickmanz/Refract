@@ -155,3 +155,36 @@ cd server
 ..\.venv\Scripts\python.exe -m pytest tests -q
 ```
 
+
+## AI assistant (MCP)
+
+Refract ships a read-only [MCP](https://modelcontextprotocol.io) server so an AI assistant (Cursor, Claude Desktop, ...) can read run digests, loss attribution, hit maps and comparisons, and give design advice. It talks to the running Refract app over localhost only (set `REFRACT_URL` to pick a port; otherwise 127.0.0.1 ports 8780-8800 are scanned). Start Refract first, then the client starts the server itself.
+
+Run it by hand (stdio): `.\.venv\Scripts\python.exe -m refract.mcp` from the `server` folder, or `Refract.exe --mcp` for the installed app. The `refract://guide` resource explains the metrics and pitfalls, and the `design_review` prompt starts a guided review.
+
+Cursor, from source (`~/.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "refract": {
+      "command": "F:\\Projects\\LightSim\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "refract.mcp"],
+      "env": { "PYTHONPATH": "F:\\Projects\\LightSim\\server" }
+    }
+  }
+}
+```
+
+Cursor, installed app:
+
+```json
+{
+  "mcpServers": {
+    "refract": {
+      "command": "C:\\Program Files\\Refract\\Refract.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```

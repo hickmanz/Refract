@@ -41,7 +41,13 @@
         <div v-if="roiRect" class="hm-roi" :style="roiRect" />
         <div v-if="dragRect" class="hm-roi drag" :style="dragRect" />
       </div>
-      <div v-if="!rgb" class="hm-scale">
+      <div v-if="!rgb && perceptual" class="hm-scale" title="Colour = value as a percentage of the mean. Grey = within the not-noticeable band.">
+        <span>+{{ PERCEPTUAL_RANGE * 100 }}%</span>
+        <div class="hm-bar" :style="{ background: perceptualGradient(perceptual.band) }" />
+        <span>-{{ PERCEPTUAL_RANGE * 100 }}%</span>
+        <span class="muted small">of mean<br />grey ±{{ Math.round(perceptual.band * 100) }}%<br />unseen</span>
+      </div>
+      <div v-else-if="!rgb" class="hm-scale">
         <span>{{ fmt(vmax) }}</span>
         <div class="hm-bar" :style="{ background: gradient }" />
         <span>{{ fmt(vmin) }}</span>
@@ -53,7 +59,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { cssGradient, fmtNum } from "../utils/colormap";
+import { cssGradient, fmtNum, perceptualGradient, PERCEPTUAL_RANGE } from "../utils/colormap";
 import { drawMap } from "../utils/drawMap";
 
 const props = withDefaults(
@@ -71,6 +77,8 @@ const props = withDefaults(
     diverging?: boolean;
     log?: boolean;
     rgb?: number[][][] | null;
+    /** Colour by value / mean in perceptual bands instead of 0..vmax. */
+    perceptual?: { mean: number; band: number } | null;
     selectable?: boolean;
     maxAspect?: number;
     /** Draw a box or a free-hand outline instead of the statistics region; `region` is reported as [[u, v], ...] (fractions, v up). */
@@ -79,7 +87,7 @@ const props = withDefaults(
     /** Show the u / v arrows in the corner (the same arrows are drawn on the exit surface in the 3D view). */
     axes?: boolean;
   }>(),
-  { axes: true, vmin: 0, valid: null, unit: "", uMm: 1, vMm: 1, hotspots: () => [], roi: null, title: "", diverging: false, log: false, rgb: null, selectable: false, maxAspect: 14, regionTool: null, region: null },
+  { axes: true, vmin: 0, valid: null, unit: "", uMm: 1, vMm: 1, hotspots: () => [], roi: null, title: "", diverging: false, log: false, rgb: null, perceptual: null, selectable: false, maxAspect: 14, regionTool: null, region: null },
 );
 const emit = defineEmits<{ roi: [roi: number[] | null]; region: [polygon: number[][] | null] }>();
 
@@ -144,10 +152,10 @@ const gradient = computed(() => cssGradient(props.diverging ? "diverging" : "tur
 const fmt = (x: number) => fmtNum(x);
 
 function draw() {
-  if (canvas.value && props.values.length) drawMap(canvas.value, props.values, props.valid, props.vmin, props.vmax, { flipV: true, diverging: props.diverging, log: props.log, rgb: props.rgb });
+  if (canvas.value && props.values.length) drawMap(canvas.value, props.values, props.valid, props.vmin, props.vmax, { flipV: true, diverging: props.diverging, log: props.log, rgb: props.rgb, perceptual: props.perceptual });
 }
 onMounted(draw);
-watch(() => [props.values, props.valid, props.vmin, props.vmax, props.diverging, props.log, props.rgb], draw, { deep: false });
+watch(() => [props.values, props.valid, props.vmin, props.vmax, props.diverging, props.log, props.rgb, props.perceptual?.mean, props.perceptual?.band], draw, { deep: false });
 
 const roiRect = computed(() => {
   const r = props.roi;

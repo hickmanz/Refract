@@ -984,6 +984,8 @@ export interface AppConfig {
   update: UpdateSettings;
   /** True in the installed app: only there can an update be installed. */
   canInstallUpdates: boolean;
+  /** How an AI client starts Refract's MCP server: ready-to-paste `mcpServers` JSON for this copy of the app. */
+  mcp: { installed: boolean; json: string };
 }
 
 export interface UpdateSettings {

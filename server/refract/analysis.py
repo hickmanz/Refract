@@ -363,6 +363,133 @@ class RunAnalysis:
         ]
         return {"quantity": quantity, "faces": faces, "maxDensity": max((f["density"] for f in faces), default=0.0), "total": _f(float(ft[:, col].sum()))}
 
+    # -- per-body attribution ---------------------------------------------------------------------------------------
+    def find_body(self, key: str) -> dict:
+        """The body (entry of meta ``bodies``) whose path, instance id or name is ``key`` (case-insensitive; a unique substring also works)."""
+        k = (key or "").strip().lower()
+        bodies = self.meta["bodies"]
+        if not k:
+            raise ValueError("A body path or name is required")
+        for fld in ("path", "id", "name"):
+            hit = [b for b in bodies if str(b.get(fld, "")).lower() == k]
+            if len(hit) == 1:
+                return hit[0]
+            if len(hit) > 1:
+                raise ValueError(f"'{key}' matches {len(hit)} bodies; use the full path: " + ", ".join(str(b["path"]) for b in hit[:8]))
+        hit = [b for b in bodies if k in str(b["path"]).lower() or k in str(b["name"]).lower()]
+        if len(hit) == 1:
+            return hit[0]
+        if not hit:
+            raise KeyError(f"No body matches '{key}'")
+        raise ValueError(f"'{key}' matches {len(hit)} bodies; use the full path: " + ", ".join(str(b["path"]) for b in hit[:8]))
+
+    def _slot_sum(self, wch: np.ndarray, tab: np.ndarray, tidx: np.ndarray, flux_w: float) -> np.ndarray:
+        """(NSLOT,) fractions of the emitted flux of a face_from / face_to table, summed over the tagged faces ``tidx``, combined by the channel weights."""
+        return np.tensordot(wch, tab[:, tidx].sum(axis=1), axes=(0, 0)) / flux_w
+
+    def body_report(self, state_id: str, key: str, top: int = 20) -> dict:
+        """Where the light that reaches a body comes from, where it goes next and which of its faces absorb it.
+
+        Totals come from ``face_t`` over all CAD faces of the body; ``comesFrom`` / ``goesTo`` only exist for its tagged faces.
+        """
+        body = self.find_body(key)
+        bidx = int(body["index"])
+        flux_w = max(self._flux_w(state_id), 1e-30)
+        wch = self._wch(state_id)
+        gb = self.arr("gface_body")
+        gfaces = np.nonzero(gb == bidx)[0]
+        face_t_ch = self.arr("face_t")
+        ft = np.tensordot(wch, face_t_ch[:, gfaces], axes=(0, 0)) / flux_w if len(gfaces) else np.zeros((0, 4))
+        tot = ft.sum(axis=0) if len(gfaces) else np.zeros(4)
+        area = self.arr("gface_area")[gfaces]
+        gface_group = self.arr("gface_group")[gfaces]
+        tface = self.arr("tface_gface")
+        pos = {int(g): i for i, g in enumerate(tface)}
+        tidx = np.array([pos[int(g)] for g in gfaces if int(g) in pos], dtype=np.int64)
+        tagged_mask = np.array([int(g) in pos for g in gfaces], dtype=bool)
+        total_area = float(area.sum())
+        tagged_area = float(area[tagged_mask].sum()) if len(gfaces) else 0.0
+        inst = self._inst_docs().get(body["id"])
+        out: dict = {
+            "body": {"index": bidx, "id": body["id"], "path": body["path"], "name": body["name"], "partName": tags.display_name(inst) if inst else body["name"]},
+            "state": state_id,
+            "incident": _f(tot[0]), "absorbed": _f(tot[1]), "reflected": _f(tot[2]), "transmitted": _f(tot[3]),
+            "totalFaces": int(len(gfaces)), "taggedFaces": int(len(tidx)), "totalAreaMm2": _f(total_area, 3),
+            "coverage": _f(tagged_area / total_area) if total_area > 0 else 0.0,
+            "groups": sorted({int(g) for g in gface_group if g >= 0}),
+        }
+        order = np.argsort(-ft[:, 1], kind="stable")[: max(1, int(top))] if len(gfaces) else []
+        face_info = opt = minst = None
+        try:
+            from .engine.scene import apply_part_offsets
+            from .optical_mesh import face_info, load_optical
+
+            insts = self._inst_docs()
+            opt = load_optical(store.rev_dir(self.rid) / "optical.npz")
+            setup = store.read_json(store.run_dir(self.rid, self.runid) / "setup.json") or {}
+            opt, moved = apply_part_offsets(opt, {"instances": list(insts.values())}, setup)
+            minst = {i["id"]: i for i in moved["instances"]}.get(body["id"])
+        except Exception:  # noqa: BLE001 - geometry is a convenience (the revision may be gone)
+            face_info = opt = minst = None
+        faces = []
+        for i in order:
+            if ft[i, 1] <= 0 and len(faces) >= 1:
+                break
+            g = int(gfaces[i])
+            fe = self.face_entry(g)
+            info = None
+            if face_info is not None and minst is not None:
+                try:
+                    info = face_info(opt, minst, fe["face"])
+                except Exception:  # noqa: BLE001
+                    info = None
+            gg = int(gface_group[i])
+            faces.append(
+                {
+                    "gface": g, "instance": fe["instance"], "face": fe["face"], "areaMm2": fe["areaMm2"],
+                    "centroid": info["centroid"] if info else None, "normal": info["normal"] if info else None,
+                    "incident": _f(ft[i, 0]), "absorbed": _f(ft[i, 1]), "reflected": _f(ft[i, 2]), "transmitted": _f(ft[i, 3]),
+                    "density": float(ft[i, 1] / max(float(area[i]), 1e-9)),
+                    "absorbedShareOfBody": _f(ft[i, 1] / tot[1]) if tot[1] > 0 else 0.0,
+                    "group": None if gg < 0 else {"index": gg, "name": self.groups[gg]["name"]},
+                    "tagged": int(g) in pos,
+                }
+            )
+        out["faces"] = faces
+        out["caveat"] = (
+            "'comesFrom' means the last TAGGED surface the light touched before arriving (or the LED when it touched none). Light that crossed untagged "
+            "parts (e.g. a clear light pipe) is attributed to the tagged surface before them, so a source can look like a neighbour of the pipe's other end. "
+            "'goesTo' is the next tagged surface (or the exit) after leaving this body. Only tagged faces have comesFrom/goesTo; absorbed/incident cover all faces."
+        )
+        if not len(tidx):
+            out["comesFrom"], out["goesTo"], out["byLed"] = [], [], []
+            out["note"] = "This body has no tagged faces, so comesFrom/goesTo are unavailable. Tag its faces in the Groups tab (and re-run) to get them; the per-face absorption above is still valid."
+            return out
+        frm = self._slot_sum(wch, self.arr("face_from"), tidx, flux_w)
+        to = self._slot_sum(wch, self.arr("face_to"), tidx, flux_w)
+        out["comesFrom"] = self._slots(frm, source=True)
+        out["goesTo"] = self._slots(to, source=False)
+        out["taggedInflowOfEmitted"] = _f(float(frm.sum()))
+        uniq, led_of_ch = self._led_index()
+        names = {ch["led_id"]: ch.get("led_name", ch["led_id"]) for ch in self.channels}
+        by_led = []
+        for li, lid in enumerate(uniq):
+            w = np.where(led_of_ch == li, wch, 0.0)
+            f_l = self._slot_sum(w, self.arr("face_from"), tidx, flux_w)
+            t_l = self._slot_sum(w, self.arr("face_to"), tidx, flux_w)
+            if f_l.sum() <= 0 and t_l.sum() <= 0:
+                continue
+            by_led.append(
+                {
+                    "led": str(lid), "name": names.get(lid, str(lid)),
+                    "taggedInflowOfEmitted": _f(float(f_l.sum())), "shareOfBodyInflow": _f(float(f_l.sum() / frm.sum())) if frm.sum() > 0 else 0.0,
+                    "comesFrom": self._slots(f_l, source=True), "goesTo": self._slots(t_l, source=False),
+                }
+            )
+        by_led.sort(key=lambda r: -r["taggedInflowOfEmitted"])
+        out["byLed"] = by_led
+        return out
+
     # -- logs ---------------------------------------------------------------------------------------------------
     def _dep(self) -> dict[str, np.ndarray]:
         if "dep_rid" not in self._z.files:

@@ -41,7 +41,25 @@
           <option v-for="r in [1.1, 1.25, 1.5, 2]" :key="r" :value="r">{{ r }}× avg</option>
         </select>
       </label>
-      <label class="check small"><input v-model="logScale" type="checkbox" /> log scale</label>
+      <label class="mini inline" title="Absolute: colours run from 0 to the brightest pixel of this run. Perceptual: colours show the value as a percentage of the mean, in 5 % steps; grey means a person would not notice the difference.">
+        <span>Scale</span>
+        <select v-model="pm.on.value">
+          <option :value="false">Absolute</option>
+          <option :value="true">Perceptual</option>
+        </select>
+      </label>
+      <label v-if="pm.on.value" class="mini inline" title="How far from the mean still counts as not noticeable (drawn grey)">
+        <span>Not noticeable</span>
+        <select v-model.number="pm.band.value">
+          <option :value="0.05">±5 % strict</option>
+          <option :value="0.1">±10 % normal</option>
+          <option :value="0.2">±20 % relaxed</option>
+        </select>
+      </label>
+      <template v-else>
+        <label class="check small"><input v-model="logScale" type="checkbox" /> log scale</label>
+        <label class="check small" title="Keep the colour-scale maximum of the first map shown, so colours mean the same thing from run to run"><input v-model="pm.lock.value" type="checkbox" /> lock scale</label>
+      </template>
       <span class="spacer" />
       <div class="tgroup">
         <button class="tbtn" :class="{ on: compareWith !== null }" title="Compare with another run" @click="toggleCompare"><GitCompare :size="15" /> Compare</button>
@@ -103,9 +121,11 @@
           :hotspots="det.hotspots"
           :roi="analysis.roi"
           :log="logScale"
+          :perceptual="perceptualOpts"
           selectable
           @roi="setRoi"
         />
+        <p v-if="verdict" class="verdict" :class="verdict.level"><strong>{{ verdict.headline }}</strong> {{ verdict.detail }}</p>
         <p class="muted small">Drag on the map to analyse a region, double-click to reset. {{ roiText }}</p>
         <p v-if="coneChanged" class="muted small">Showing the {{ det.coneDeg }}° viewing cone (traced with {{ det.tracedConeDeg }}°): luminance and noise are exact, colour is taken from the traced cone. The light path analysis below still uses the traced cone.</p>
       </section>
@@ -193,6 +213,7 @@ import AnalysisPanel from "./AnalysisPanel.vue";
 import NoiseBadge from "./NoiseBadge.vue";
 import PartsInfoCard from "./PartsInfoCard.vue";
 import type { AnalysisCtx } from "../composables/useAnalysisView";
+import { usePerceptual, visibility } from "../composables/usePerceptual";
 
 const props = defineProps<{ runId: string; projection?: "perspective" | "orthographic" }>();
 const emit = defineEmits<{ loaded: [result: StateResult, detector: number, vmax: number]; "request-compare": []}>();
@@ -203,6 +224,7 @@ const result = ref<StateResult | null>(null);
 const loading = ref(false);
 const error = ref("");
 const logScale = ref(false);
+const pm = usePerceptual();
 const compareWith = ref<string | null>(null);
 const analysis = reactive<{ view: "cone" | "all"; smooth: number; hotspot_ratio: number; roi: number[] | null; cone_deg: number | null }>({ view: "cone", smooth: 1, hotspot_ratio: 1.25, roi: null, cone_deg: null });
 
@@ -241,7 +263,31 @@ function onCone(v: string) {
   const traced = det.value?.tracedConeDeg;
   analysis.cone_deg = Number.isFinite(x) && (traced === undefined || Math.abs(x - traced) > 1e-6) ? x : null;
 }
-const mapMax = computed(() => (det.value?.stats.max ?? 1) * 1.02 || 1);
+const ownMax = computed(() => (det.value?.stats.max ?? 1) * 1.02 || 1);
+// "lock scale": the maximum of the first map shown stays for the following runs (absolute view only)
+watch([ownMax, () => pm.lock.value], () => {
+  if (pm.lock.value && pm.lockedMax.value === null && det.value) pm.lockedMax.value = ownMax.value;
+}, { immediate: true });
+const mapMax = computed(() => (pm.lock.value && pm.lockedMax.value ? pm.lockedMax.value : ownMax.value));
+const perceptualOpts = computed(() => (pm.on.value && det.value && (det.value.stats.mean ?? 0) > 0 ? { mean: det.value.stats.mean ?? 0, band: pm.band.value } : null));
+/** Would a person notice the unevenness? Share of the surface within the band of the mean, and the sharpest local step. */
+const verdict = computed(() => {
+  const d = det.value;
+  const mean = d?.stats.mean ?? 0;
+  if (!d || !(mean > 0)) return null;
+  const vals = d.map ?? d[d.quantity === "luminance" ? "luminance" : "exitance"];
+  const v = visibility(vals, d.valid, mean, pm.band.value);
+  const pct = Math.round(v.within * 100);
+  const band = Math.round(pm.band.value * 100);
+  const step = Math.round(v.worstStep * 100);
+  const level = v.within >= 0.95 && v.worstStep < 0.1 ? "good" : v.within >= 0.8 && v.worstStep < 0.3 ? "ok" : "bad";
+  const headline = level === "good" ? "Not noticeable." : level === "ok" ? "Borderline." : "Visible unevenness.";
+  return {
+    level,
+    headline,
+    detail: `${pct} % of the surface is within ±${band} % of the average; the sharpest local step is ${step} % of the average (a person notices roughly 10-30 % over a short distance). Rule of thumb, not a standard.`,
+  };
+});
 /** What the light path analysis needs to know about the map on screen. */
 const anaCtx = computed<AnalysisCtx | null>(() => {
   const d = det.value;

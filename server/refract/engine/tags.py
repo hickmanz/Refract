@@ -140,9 +140,11 @@ def build_tags(
                 issues.append({"id": str(gdoc.get("id") or f"g{gi}"), "name": name, "missing": missing})
             if sel_tris:
                 add_group(str(gdoc.get("id") or f"g{gi}"), name, gdoc.get("color"), np.unique(np.concatenate(sel_tris)), faces_meta, False)
-    if not groups:
-        # automatic groups: every CAD face with an opaque finish (reflectors, housings), the largest ones first
-        opaque = (fin_type[tri_fin] == 1) & (tri_det < 0)
+    if fin_type is not None:
+        # automatic groups: every CAD face with an opaque finish (reflectors, housings), the largest ones first.
+        # They come after the user's groups, which keep the faces they claim; the automatic ones fill the remaining
+        # opaque faces up to the group cap (the rest merges into "Other tagged faces").
+        opaque = (fin_type[tri_fin] == 1) & (tri_det < 0) & (tri_group < 0)
         cand = np.nonzero(opaque)[0]
         if len(cand):
             gf = tri_gface[cand]

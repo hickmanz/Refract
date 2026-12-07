@@ -143,8 +143,10 @@ def test_user_groups_and_other():
     library = library_with(glass={"n": 1.5, "absorption": 0.0})
     opt, doc = b.finish()
     scene = build_scene(opt, doc, setup, library)
-    assert [g["name"] for g in scene.groups] == ["Inner"]
-    assert (scene.tri_group >= 0).sum() == 2  # one rectangle = two triangles
+    # user groups come first and keep the faces they claim; automatic groups now fill the remaining opaque faces (they used to be switched off)
+    assert scene.groups[0]["name"] == "Inner" and not scene.groups[0]["auto"]
+    assert len(scene.groups) == 6 and all(g["auto"] for g in scene.groups[1:])
+    assert (scene.tri_group == 0).sum() == 2  # one rectangle = two triangles
 
 
 # -- the API ---------------------------------------------------------------------------------------------------

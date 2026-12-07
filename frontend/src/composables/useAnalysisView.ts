@@ -53,6 +53,8 @@ export interface MapScale {
   label: string;
   vmax: number;
   unit: string;
+  /** perceptual scale: colours show value / mean (grey within `band` of the mean) */
+  perceptual?: { mean: number; band: number };
 }
 
 /** Where the light of a surface or route lands on the exit surface (the map the results pane draws for it). */
